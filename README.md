@@ -268,8 +268,8 @@ Every tool carries MCP annotations so clients can tell safe calls from risky one
 |---|---|---|
 | read | `readOnlyHint` | `get_all_tasks`, `get_job_status`, `get_task_parameters` |
 | read (web) | `readOnlyHint`, `openWorldHint` | `get_task_documentation` (fetches module docs) |
-| write | not read-only, not destructive | `add_job`, `create_directory`, `copy_file`, `add_job_tag` |
-| destructive | `destructiveHint` | `delete_job`, `delete_jobs`, `delete_file_or_directory`, `move_file`, `terminate_job`, `set_job_permissions`, `upload_file` |
+| write | adds only, never removes or overwrites | `add_job`, `create_directory`, `copy_file`, `add_job_tag` |
+| destructive | `destructiveHint` | `delete_job`, `delete_jobs`, `delete_file_or_directory`, `move_file`, `rename_file`, `unpin_module`, `terminate_job`, `set_job_permissions`, `upload_file` |
 
 With `--read-only True` only the read tools are offered, so the assistant can look at modules, jobs and files
 but can't run, change, share or delete anything.
@@ -281,6 +281,7 @@ It is off unless `--install-module True` is given; use it only with `--transport
 
 Logs go to stderr (in stdio mode stdout carries the MCP protocol). They never include tokens, request bodies
 or GenePattern's responses; `--log-level DEBUG` adds the method, URL and status of each GenePattern call.
+The level applies only to this server's own logs; libraries, including the MCP SDK, stay at WARNING.
 
 ---
 

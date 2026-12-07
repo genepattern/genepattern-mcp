@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from mcp import ClientSession, StdioServerParameters
+from mcp.client.sse import sse_client
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 import httpx
@@ -138,6 +139,10 @@ class ServerTests(unittest.TestCase):
         for name in ("delete_job", "delete_jobs", "delete_file_or_directory", "terminate_job", "set_job_permissions"):
             self.assertTrue(tools[name].annotations.destructiveHint, name)
         self.assertTrue(tools["get_task_documentation"].annotations.openWorldHint)
+        for name in ("rename_file", "move_file", "unpin_module", "delete_job_tag"):
+            self.assertTrue(tools[name].annotations.destructiveHint, name)
+        for name in ("add_job", "create_directory", "copy_file", "add_job_tag"):
+            self.assertFalse(tools[name].annotations.destructiveHint, name)
 
     def test_read_only_mode(self):
         tools, _, _ = self.stdio("--read-only", "True")
@@ -182,6 +187,43 @@ class ServerTests(unittest.TestCase):
         _, result, _ = self.stdio(key=None, call=("get_all_tasks", {}))
         self.assertFalse(result.isError, result)
         self.assertEqual([s[2] for s in FakeGenePattern.seen], [None])
+
+    def start_http_server(self, transport, *args, extra_env=None):
+        port = free_port()
+        env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": ROOT, **(extra_env or {})}
+        errlog = tempfile.TemporaryFile("w+")
+        proc = subprocess.Popen([sys.executable, SERVER, "--transport", transport, "--host", "127.0.0.1",
+                                 "--port", str(port), "--genepattern", self.gp_url, *args],
+                                env=env, stdout=subprocess.DEVNULL, stderr=errlog)
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.2)
+        return proc, port, errlog
+
+    def test_debug_logging_keeps_results_out_of_sdk_logs(self):
+        # At DEBUG the MCP SDK's SSE transport logs whole messages; --log-level must not turn that on.
+        proc, port, errlog = self.start_http_server("sse", "--log-level", "DEBUG", extra_env={"GENEPATTERN_KEY": TOKEN})
+        try:
+            async def run():
+                async with sse_client(f"http://127.0.0.1:{port}/sse") as (r, w):
+                    async with ClientSession(r, w) as session:
+                        await session.initialize()
+                        return await session.call_tool("get_current_user_id", {})
+            result = asyncio.run(asyncio.wait_for(run(), 60))
+            self.assertIn("alice", result.content[0].text)
+        finally:
+            proc.terminate()
+            proc.wait(10)
+        errlog.seek(0)
+        stderr = errlog.read()
+        errlog.close()
+        self.assertIn("/v1/config/user", stderr)   # our DEBUG log is on
+        self.assertNotIn("alice", stderr)          # but no results...
+        self.assertNotIn(TOKEN, stderr)            # ...and no token
 
     def test_streamable_http_uses_each_requests_token(self):
         port = free_port()

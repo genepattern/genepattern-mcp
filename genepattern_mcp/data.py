@@ -3,7 +3,7 @@ from typing import Dict, Any, Optional
 from ._shared import _make_request, mcp, GENEPATTERN_URL, LOCAL_FILES_ENABLED, gp_tool
 
 
-@gp_tool("write")
+@gp_tool("destructive")
 def rename_file(context: Context, user: str, path: str, name: str) -> Dict[str, Any]:
     """
     Renames a file or directory in the user's upload space.

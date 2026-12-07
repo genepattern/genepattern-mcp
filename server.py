@@ -120,9 +120,12 @@ if not args.genepattern:
                  "e.g. https://YOUR.GENEPATTERN.SERVER/gp")
 args.genepattern = args.genepattern.rstrip("/")
 
-# Logs go to stderr: in stdio mode, stdout carries the MCP protocol
-logging.basicConfig(stream=sys.stderr, level=getattr(logging, args.log_level),
+# Logs go to stderr: in stdio mode, stdout carries the MCP protocol.
+# --log-level applies only to this server's own logger. Libraries stay at WARNING: at DEBUG the MCP SDK
+# (e.g. its SSE transport) logs whole messages, which would put tool results and uploads in the log.
+logging.basicConfig(stream=sys.stderr, level=max(logging.WARNING, getattr(logging, args.log_level)),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.getLogger("genepattern_mcp").setLevel(getattr(logging, args.log_level))
 
 # Set environment variables
 os.environ["GENEPATTERN_URL"] = str(args.genepattern)

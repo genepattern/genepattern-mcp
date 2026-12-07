@@ -148,7 +148,7 @@ def get_all_tags(context: Context) -> List[Any]:
 #     return _make_request(context, "PUT", "/v1/tags/repin", json_data=payload)
 
 
-@gp_tool("write")
+@gp_tool("destructive")
 def unpin_module(context: Context, user: str, lsid: str) -> Dict[str, Any]:
     """
     Unpins a module, removing it from the user's 'Favorites'.
