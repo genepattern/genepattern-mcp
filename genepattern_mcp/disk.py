@@ -1,9 +1,9 @@
 from mcp.server.fastmcp import Context
 from typing import Dict, Any, Optional
-from ._shared import _make_request, mcp
+from ._shared import _make_request, mcp, gp_tool
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_disk_info(context: Context) -> Dict[str, Any]:
     """
     Retrieves the disk usage, quota, and job limit information for the current user.
