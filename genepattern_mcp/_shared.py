@@ -1,10 +1,12 @@
 import abc
 import importlib
+import logging
 import os
 import requests
 import base64
 from mcp.server import FastMCP
 from mcp.server.fastmcp import Context
+from mcp.types import ToolAnnotations
 from typing import Optional, Dict, Any
 from starlette.requests import Request
 from starlette.responses import Response
@@ -106,11 +108,51 @@ class GenePatternMCP(FastMCP):
 mcp = GenePatternMCP("GenePattern")
 
 # Set the base URL for the GenePattern RESTful API
-GENEPATTERN_URL = os.environ.get("GENEPATTERN_URL", "https://cloud.genepattern.org/gp")
+GENEPATTERN_URL = os.environ.get("GENEPATTERN_URL", "").rstrip("/")  # set by server.py (required)
 REST_URL = f"{GENEPATTERN_URL}/rest"
 
+def _env_flag(name: str, default: str) -> bool:
+    return os.environ.get(name, default).lower() in ("true", "1", "yes")
+
+
 # Configuration for local file operations
-LOCAL_FILES_ENABLED = os.environ.get("LOCAL_FILES_ENABLED", "True").lower() in ("true", "1", "yes")
+LOCAL_FILES_ENABLED = _env_flag("LOCAL_FILES_ENABLED", "True")
+
+# Read-only mode: only tools that don't change anything on the GenePattern server are offered
+READ_ONLY = _env_flag("READ_ONLY", "False")
+
+# install_module uploads a module zip from the MCP server's own disk and needs a GenePattern
+# admin account; it is only offered when explicitly enabled
+INSTALL_MODULE_ENABLED = _env_flag("INSTALL_MODULE_ENABLED", "False")
+
+# Logs go to stderr (stdout carries the MCP protocol in stdio mode). They never include the
+# GenePattern token, request bodies or response contents.
+log = logging.getLogger("genepattern_mcp")
+
+# MCP tool annotations, so clients can approve read-only calls automatically and ask before
+# destructive ones. "read" tools don't change anything; "write" tools add or change things
+# (submit jobs, upload, rename); "destructive" tools delete, overwrite, cancel or change sharing.
+TOOL_KINDS = {
+    "read": ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
+    "read_web": ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True),
+    "write": ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False),
+    "destructive": ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False),
+}
+
+
+def gp_tool(kind: str):
+    """
+    Register a function as an MCP tool with the annotations for its kind (see TOOL_KINDS).
+    In read-only mode, only "read" and "read_web" tools are registered.
+    """
+    if kind not in TOOL_KINDS:
+        raise ValueError(f"unknown tool kind: {kind}")
+
+    def decorator(fn):
+        if READ_ONLY and not TOOL_KINDS[kind].readOnlyHint:
+            return fn
+        return mcp.tool(annotations=TOOL_KINDS[kind])(fn)
+    return decorator
 
 
 def _make_request(context: Context, method: str, path: str, params: Optional[Dict[str, Any]] = None,
@@ -137,15 +179,16 @@ def _make_request(context: Context, method: str, path: str, params: Optional[Dic
     """
     api_key = mcp.auth_handler.get_api_key(context)
     headers = {
-        "Authorization": f"Bearer {api_key}",
         "Accept": "*/*",  # Accept any content type to avoid 406 errors
     }
+    if api_key:  # without a token, only public endpoints (e.g. the module list) work
+        headers["Authorization"] = f"Bearer {api_key}"
     if extra_headers: headers.update(extra_headers)
 
     # Filter out None values from params so they aren't sent
     if params: params = {k: v for k, v in params.items() if v is not None}
 
-    print(f"Making {method} request to {REST_URL}{path} with params={params}, json_data={json_data}, data={'<binary>' if data else None}, files={'<files>' if files else None}, headers={headers}")
+    log.debug("%s %s params=%s", method, path, params)
 
     try:
         response = requests.request(
@@ -157,11 +200,8 @@ def _make_request(context: Context, method: str, path: str, params: Optional[Dic
             data=data,
             files=files
         )
+        log.debug("%s %s -> %s, %s bytes", method, path, response.status_code, len(response.content))
         response.raise_for_status()
-
-        print(response.url)
-        print(response.headers)
-        print(response.content)
 
         if response.status_code == 204:  # No Content
             return {"status": "success", "message": "Request completed with no content."}

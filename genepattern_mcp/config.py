@@ -1,9 +1,9 @@
 from mcp.server.fastmcp import Context
 from typing import Dict, Any, Optional
-from ._shared import _make_request, mcp
+from ._shared import _make_request, mcp, gp_tool
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_system_message(context: Context) -> Dict[str, str]:
     """
     Retrieves the currently active system-wide message or banner.
@@ -46,7 +46,7 @@ def get_system_message(context: Context) -> Dict[str, str]:
 #     return _make_request(context, "POST", "/v1/config/system-message", json_data=payload)
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_server_property(context: Context, property_name: str) -> Dict[str, Any]:
     """
     Retrieves the value of a specific server configuration property.
@@ -61,7 +61,7 @@ def get_server_property(context: Context, property_name: str) -> Dict[str, Any]:
     return _make_request(context, "GET", f"/v1/config/property/{property_name}")
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_genepattern_version(context: Context) -> Dict[str, Any]:
     """
     Gets the current version of the GenePattern server.
@@ -72,7 +72,7 @@ def get_genepattern_version(context: Context) -> Dict[str, Any]:
     return _make_request(context, "GET", "/v1/config/gp-version")
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_current_user_id(context: Context) -> Dict[str, Any]:
     """
     Gets the user ID of the currently authenticated user.
@@ -83,7 +83,7 @@ def get_current_user_id(context: Context) -> Dict[str, Any]:
     return _make_request(context, "GET", "/v1/config/user")
 
 
-@mcp.tool()
+@gp_tool("read")
 def is_admin(context: Context) -> Dict[str, Any]:
     """
     Checks if the currently authenticated user is an administrator.
@@ -106,7 +106,7 @@ def is_admin(context: Context) -> Dict[str, Any]:
 #     return _make_request(context, "GET", "/v1/config/is-admin")
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_genepattern_url(context: Context) -> Dict[str, Any]:
     """
     Gets the public URL of the GenePattern server.

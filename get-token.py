@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 
+import getpass
 import os
 import requests
 from optparse import OptionParser
@@ -10,8 +11,9 @@ def get_auth_token(gp_url, username, password):
     """
     Authenticates with a GenePattern server's OAuth2 endpoint to get a token.
 
-    This implementation sends credentials as query parameters in a POST request,
-    matching the specific requirements of some GenePattern server versions.
+    Credentials are sent in the POST body (form-encoded), as OAuth2 specifies. GenePattern
+    servers before v3.9_12072026_b442 only read query parameters, so if the body is ignored
+    (error "unknown grant_type"), the request is repeated with query parameters.
 
     Args:
         gp_url (str): The base URL of the GenePattern server (e.g., http://127.0.0.1:8080/gp).
@@ -36,8 +38,10 @@ def get_auth_token(gp_url, username, password):
     }
 
     try:
-        # The request body is empty, as shown in the example (data=b'')
-        response = requests.post(token_url, params=params, headers=headers, data=b'')
+        response = requests.post(token_url, data=params, headers=headers)
+        if response.status_code == 400 and "unknown grant_type" in response.text:
+            # older GenePattern server: only query parameters are read
+            response = requests.post(token_url, params=params, headers=headers, data=b'')
         response.raise_for_status()  # Raise an exception for bad status codes (4xx or 5xx)
 
         token_data = response.json()
@@ -62,23 +66,22 @@ def get_auth_token(gp_url, username, password):
 
 def main():
     """Main function to parse arguments and execute the token retrieval."""
-    parser = OptionParser(usage="usage: %prog -s SERVER_URL -u USERNAME -p PASSWORD")
-    parser.add_option("-s", "--server", dest="server_url", default="https://cloud.genepattern.org/gp",
-                      help="The URL of the GenePattern server.")
+    parser = OptionParser(usage="usage: %prog -s SERVER_URL -u USERNAME [-p PASSWORD]\n"
+                                "(without -p, the password is asked for and not shown)")
+    parser.add_option("-s", "--server", dest="server_url",
+                      help="The URL of the GenePattern server, including /gp.")
     parser.add_option("-u", "--username", dest="username",
                       help="Your GenePattern username.")
     parser.add_option("-p", "--password", dest="password",
-                      help="Your GenePattern password.")
+                      help="Your GenePattern password (better: leave out, and type it when asked).")
 
     (options, args) = parser.parse_args()
 
-    if not all([options.server_url, options.username, options.password]):
+    if not all([options.server_url, options.username]):
         parser.print_help()
         sys.exit(1)
-
-    if not all([options.server_url, options.username, options.password]):
-        parser.print_help()
-        sys.exit(1)
+    if not options.password:
+        options.password = getpass.getpass("GenePattern password: ")
 
     print(f"Requesting token for user '{options.username}'...", file=sys.stderr)
 
@@ -89,7 +92,7 @@ def main():
 
         # Print the export command to standard output for the shell to evaluate
         print('Please run the following command to set the token in your environment:\n')
-        print(f'export GENEPATTERN_KEY="{token}\n"')
+        print(f'export GENEPATTERN_KEY="{token}"')
     else:
         print("\nFailed to retrieve token.", file=sys.stderr)
         sys.exit(1)

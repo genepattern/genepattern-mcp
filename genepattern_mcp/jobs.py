@@ -1,7 +1,7 @@
 from mcp.server.fastmcp import Context
 from typing import Dict, Any, Optional, List
 from pydantic import BaseModel, Field
-from ._shared import _make_request, mcp, LOCAL_FILES_ENABLED, REST_URL
+from ._shared import _make_request, mcp, LOCAL_FILES_ENABLED, REST_URL, gp_tool
 
 # ------------------------------------------------------------------------------
 # Pydantic Models for Job Submission
@@ -29,7 +29,7 @@ class JobPayload(BaseModel):
 # Job Submission
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("write")
 def add_job(context: Context, job_payload: JobPayload) -> Dict[str, Any]:
     """
     Submits a new job or a batch of jobs to the server.
@@ -115,7 +115,7 @@ def add_job(context: Context, job_payload: JobPayload) -> Dict[str, Any]:
 # Job Information & Search
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("read")
 def search_jobs(
     context: Context,
     user_id: Optional[str] = None,
@@ -172,7 +172,7 @@ def search_jobs(
     return _make_request(context, "GET", "/v1/jobs", params={k: v for k, v in final_params.items() if v is not None})
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_job_details(
     context: Context,
     job_id: str,
@@ -201,7 +201,7 @@ def get_job_details(
     return _make_request(context, "GET", f"/v1/jobs/{job_id}", params=params)
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_job_status(context: Context, job_id: str) -> Dict[str, Any]:
     """
     Gets the status object for a single job.
@@ -213,7 +213,7 @@ def get_job_status(context: Context, job_id: str) -> Dict[str, Any]:
     return _make_request(context, "GET", f"/v1/jobs/{job_id}/status.json")
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_multiple_job_statuses(context: Context, job_ids: List[str]) -> Dict[str, Any]:
     """
     Gets status objects for multiple jobs in a single request.
@@ -225,7 +225,7 @@ def get_multiple_job_statuses(context: Context, job_ids: List[str]) -> Dict[str,
     return _make_request(context, "GET", "/v1/jobs/jobstatus.json", params={"jobId": job_ids})
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_recent_jobs(
     context: Context,
     include_children: bool = True,
@@ -249,7 +249,7 @@ def get_recent_jobs(
     return _make_request(context, "GET", "/v1/jobs/recent", params=params)
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_incomplete_jobs(context: Context) -> Dict[str, Any]:
     """
     Returns a list of job numbers for the current user's pending or running jobs.
@@ -257,7 +257,7 @@ def get_incomplete_jobs(context: Context) -> Dict[str, Any]:
     return _make_request(context, "GET", "/v1/jobs/incomplete")
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_job_children(
     context: Context, job_id: str, include_output_files: bool = True
 ) -> Dict[str, Any]:
@@ -277,7 +277,7 @@ def get_job_children(
 # Job Management & Actions
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("destructive")
 def terminate_job(context: Context, job_id: str) -> Dict[str, Any]:
     """
     Terminates a running job.
@@ -289,7 +289,7 @@ def terminate_job(context: Context, job_id: str) -> Dict[str, Any]:
     return _make_request(context, "DELETE", f"/v1/jobs/{job_id}/terminate")
 
 
-@mcp.tool()
+@gp_tool("destructive")
 def delete_job(context: Context, job_id: str) -> Dict[str, Any]:
     """
     Deletes a job from the server.
@@ -301,7 +301,7 @@ def delete_job(context: Context, job_id: str) -> Dict[str, Any]:
     return _make_request(context, "DELETE", f"/v1/jobs/{job_id}/delete")
 
 
-@mcp.tool()
+@gp_tool("destructive")
 def delete_jobs(context: Context, job_ids: List[str]) -> Dict[str, Any]:
     """
     Deletes a list of jobs from the server.
@@ -314,7 +314,7 @@ def delete_jobs(context: Context, job_ids: List[str]) -> Dict[str, Any]:
     return _make_request(context, "DELETE", "/v1/jobs/delete", params=params)
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_job_permissions(context: Context, job_id: str) -> Dict[str, Any]:
     """
     Gets the permissions for a job, including groups it can be shared with.
@@ -326,7 +326,7 @@ def get_job_permissions(context: Context, job_id: str) -> Dict[str, Any]:
     return _make_request(context, "GET", f"/v1/jobs/{job_id}/permissions")
 
 
-@mcp.tool()
+@gp_tool("destructive")
 def set_job_permissions(context: Context, job_id: str, permissions_payload: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
     Sets the permissions for a job.
@@ -340,7 +340,7 @@ def set_job_permissions(context: Context, job_id: str, permissions_payload: List
     return _make_request(context, "PUT", f"/v1/jobs/{job_id}/permissions", json_data=permissions_payload)
 
 
-@mcp.tool()
+@gp_tool("write")
 def add_job_tag(context: Context, job_id: int, tag_text: str) -> Dict[str, Any]:
     """
     Adds a tag to a specified job.
@@ -353,7 +353,7 @@ def add_job_tag(context: Context, job_id: int, tag_text: str) -> Dict[str, Any]:
     return _make_request(context, "POST", f"/v1/jobs/{job_id}/tags/add", params={"tagText": tag_text})
 
 
-@mcp.tool()
+@gp_tool("destructive")
 def delete_job_tag(context: Context, job_id: int, job_tag_id: int) -> Dict[str, Any]:
     """
     Deletes a specific tag from a job.
@@ -370,7 +370,7 @@ def delete_job_tag(context: Context, job_id: int, job_tag_id: int) -> Dict[str, 
 # ------------------------------------------------------------------------------
 
 if LOCAL_FILES_ENABLED:
-    @mcp.tool()
+    @gp_tool("read")
     def download_job_results(context: Context, job_id: str) -> Dict[str, Any]:
         """
         Downloads the result files of a job as a zip archive.
@@ -382,7 +382,7 @@ if LOCAL_FILES_ENABLED:
         return _make_request(context, "GET", f"/v1/jobs/{job_id}/download")
 
 
-@mcp.tool()
+@gp_tool("read")
 def download_job_link(context: Context, job_id: str) -> Dict[str, Any]:
     """
     Returns a download URL for the job result files as a zip archive.
@@ -398,7 +398,7 @@ def download_job_link(context: Context, job_id: str) -> Dict[str, Any]:
     return {"download_url": download_url}
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_job_code_example(context: Context, job_id: str, language: str) -> Dict[str, Any]:
     """
     Generates and retrieves example code to reproduce a given job.
@@ -411,7 +411,7 @@ def get_job_code_example(context: Context, job_id: str, language: str) -> Dict[s
     return _make_request(context, "GET", f"/v1/jobs/{job_id}/code", params={"language": language})
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_visualizer_input_files(context: Context, job_id: int) -> Dict[str, Any]:
     """
     Gets a list of input file URLs for a visualizer job.
@@ -423,7 +423,7 @@ def get_visualizer_input_files(context: Context, job_id: int) -> Dict[str, Any]:
     return _make_request(context, "GET", f"/v1/jobs/{job_id}/visualizerInputFiles")
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_visualizer_command_line(context: Context, job_id: int, commandline: str) -> Dict[str, Any]:
     """
     Gets a visualizer's command line with input file parameters substituted.

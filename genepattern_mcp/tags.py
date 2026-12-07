@@ -1,6 +1,6 @@
 from mcp.server.fastmcp import Context
 from typing import Dict, Any, List, Optional
-from ._shared import _make_request, mcp
+from ._shared import _make_request, mcp, gp_tool
 
 
 def _get_base_lsid(full_lsid: str) -> str:
@@ -23,7 +23,7 @@ def _get_base_lsid(full_lsid: str) -> str:
     return parts[0]
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_all_tags(context: Context) -> List[Any]:
     """
     Retrieves a list of all job tags created by the current user.
@@ -148,7 +148,7 @@ def get_all_tags(context: Context) -> List[Any]:
 #     return _make_request(context, "PUT", "/v1/tags/repin", json_data=payload)
 
 
-@mcp.tool()
+@gp_tool("write")
 def unpin_module(context: Context, user: str, lsid: str) -> Dict[str, Any]:
     """
     Unpins a module, removing it from the user's 'Favorites'.

@@ -1,9 +1,9 @@
 from mcp.server.fastmcp import Context
 from typing import Dict, Any, Optional
-from ._shared import _make_request, mcp, GENEPATTERN_URL, LOCAL_FILES_ENABLED
+from ._shared import _make_request, mcp, GENEPATTERN_URL, LOCAL_FILES_ENABLED, gp_tool
 
 
-@mcp.tool()
+@gp_tool("write")
 def rename_file(context: Context, user: str, path: str, name: str) -> Dict[str, Any]:
     """
     Renames a file or directory in the user's upload space.
@@ -20,7 +20,7 @@ def rename_file(context: Context, user: str, path: str, name: str) -> Dict[str, 
 
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("read")
 def get_download_link(context: Context, user: str, path: str) -> Dict[str, Any]:
     """
     Returns a download link to a file in the user's upload directory.
@@ -38,7 +38,7 @@ def get_download_link(context: Context, user: str, path: str) -> Dict[str, Any]:
 
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("write")
 def create_directory(context: Context, user: str, path: str) -> Dict[str, Any]:
     """
     Creates a new directory in the user's upload space.
@@ -53,7 +53,7 @@ def create_directory(context: Context, user: str, path: str) -> Dict[str, Any]:
 
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("destructive")
 def delete_file_or_directory(context: Context, user: str, path: str) -> Dict[str, Any]:
     """
     Deletes a file or directory.
@@ -68,7 +68,7 @@ def delete_file_or_directory(context: Context, user: str, path: str) -> Dict[str
 
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("write")
 def copy_file(context: Context, source: str, destination: str) -> Dict[str, Any]:
     """
     Copies a file from a source path to a destination path in the user's upload space.
@@ -84,7 +84,7 @@ def copy_file(context: Context, source: str, destination: str) -> Dict[str, Any]
 
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("destructive")
 def move_file(context: Context, source: str, destination: str) -> Dict[str, Any]:
     """
     Moves a file or directory to a new location in the user's upload space.
@@ -101,7 +101,7 @@ def move_file(context: Context, source: str, destination: str) -> Dict[str, Any]
 
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("read")
 def get_user_files(context: Context) -> Dict[str, Any]:
     """
     Retrieves a JSON representation of the file and directory structure in the current user's upload space,
@@ -129,7 +129,7 @@ def get_user_files(context: Context) -> Dict[str, Any]:
 # ------------------------------------------------------------------------------
 
 if LOCAL_FILES_ENABLED:
-    @mcp.tool()
+    @gp_tool("destructive")
     def upload_file(
         context: Context, path: str, file_content: bytes, replace: bool = False
     ) -> Dict[str, Any]:
@@ -149,7 +149,7 @@ if LOCAL_FILES_ENABLED:
 # ------------------------------------------------------------------------------
 
 if LOCAL_FILES_ENABLED:
-    @mcp.tool()
+    @gp_tool("write")
     def upload_job_input_from_body(
         context: Context, name: str, file_content: bytes
     ) -> Dict[str, Any]:
@@ -168,7 +168,7 @@ if LOCAL_FILES_ENABLED:
 # ------------------------------------------------------------------------------
 
 if LOCAL_FILES_ENABLED:
-    @mcp.tool()
+    @gp_tool("write")
     def upload_job_input_from_form(
         context: Context, file_content: bytes, file_name: str
     ) -> Dict[str, Any]:
@@ -187,7 +187,7 @@ if LOCAL_FILES_ENABLED:
 # ------------------------------------------------------------------------------
 
 if LOCAL_FILES_ENABLED:
-    @mcp.tool()
+    @gp_tool("write")
     def upload_job_output(
         context: Context, name: str, jobid: str, file_content: bytes
     ) -> Dict[str, Any]:
@@ -206,7 +206,7 @@ if LOCAL_FILES_ENABLED:
 
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("write")
 def create_pipeline(
     context: Context, path: str, name: Optional[str] = None
 ) -> Dict[str, Any]:

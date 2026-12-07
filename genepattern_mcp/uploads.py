@@ -1,6 +1,6 @@
 from mcp.server.fastmcp import Context
 from typing import Dict, Any, Optional
-from ._shared import _make_request, mcp, LOCAL_FILES_ENABLED
+from ._shared import _make_request, mcp, LOCAL_FILES_ENABLED, gp_tool
 
 
 # ------------------------------------------------------------------------------
@@ -8,7 +8,7 @@ from ._shared import _make_request, mcp, LOCAL_FILES_ENABLED
 # ------------------------------------------------------------------------------
 
 if LOCAL_FILES_ENABLED:
-    @mcp.tool()
+    @gp_tool("destructive")
     def upload_whole_file(
         context: Context, path: str, file_content: bytes
     ) -> Dict[str, Any]:

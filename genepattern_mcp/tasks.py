@@ -2,10 +2,10 @@ import requests
 import pypdfium2 as pdfium
 from mcp.server.fastmcp import Context
 from typing import Dict, Any, Optional, List
-from ._shared import _make_request, mcp, GENEPATTERN_URL
+from ._shared import _make_request, mcp, GENEPATTERN_URL, INSTALL_MODULE_ENABLED, gp_tool, log
 
 
-@mcp.tool()
+@gp_tool("read")
 def get_task_manifest(
     context: Context, task_name_or_lsid: str
 ) -> Dict[str, Any]:
@@ -23,7 +23,7 @@ def get_task_manifest(
 
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("read")
 def get_all_tasks(
     context: Context, include_hidden: bool = False
 ) -> Dict[str, Any]:
@@ -49,7 +49,7 @@ def get_all_tasks(
 
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("read")
 def get_task_details(
     context: Context,
     task_name_or_lsid: str,
@@ -88,7 +88,7 @@ def get_task_details(
 
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("read")
 def get_task_eula_info(
     context: Context,
     task_name_or_lsid: str,
@@ -117,7 +117,7 @@ def get_task_eula_info(
 
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("write")
 def accept_task_eula(
     context: Context, task_name_or_lsid: str
 ) -> Dict[str, Any]:
@@ -134,7 +134,7 @@ def accept_task_eula(
 
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("read")
 def get_task_code_example(
     context: Context, task_name_or_lsid: str, language: str
 ) -> Dict[str, Any]:
@@ -153,7 +153,7 @@ def get_task_code_example(
 
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("read")
 def get_parameter_choice_info(
     context: Context, task_name_or_lsid: str, parameter_name: str
 ) -> Dict[str, Any]:
@@ -190,7 +190,7 @@ def filter_tasks(context: Context, keyword: str, include_hidden: Optional[bool] 
 
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
+@gp_tool("read_web")
 def get_task_documentation(context: Context, task_name_or_lsid: str) -> Optional[str]:
     """
     Fetches the documentation for a GenePattern task (module) and returns it as a string.
@@ -208,7 +208,7 @@ def get_task_documentation(context: Context, task_name_or_lsid: str) -> Optional
 
     # The API returns a dictionary with an 'all_modules' key containing the list
     if not all_tasks_response or 'all_modules' not in all_tasks_response:
-        print("Error: Could not retrieve the list of modules from the server.")
+        log.warning("Could not retrieve the list of modules from the server.")
         return None
 
     module_list = all_tasks_response['all_modules']
@@ -221,7 +221,7 @@ def get_task_documentation(context: Context, task_name_or_lsid: str) -> Optional
             break
 
     if not target_module:
-        print(f"Error: Module '{task_name_or_lsid}' could not be found.")
+        log.warning(f"Module '{task_name_or_lsid}' could not be found.")
         return None
 
     # 3. Get the documentation URL and determine its MIME type
@@ -229,14 +229,13 @@ def get_task_documentation(context: Context, task_name_or_lsid: str) -> Optional
     doc_mimetype = target_module.get("documentation_mimetype")
 
     if not doc_url:
-        print(f"Warning: No documentation URL is available for module '{task_name_or_lsid}'.")
+        log.warning(f"No documentation URL is available for module '{task_name_or_lsid}'.")
         return None
 
     # Infer MIME type if it's not explicitly provided
     if not doc_mimetype:
         doc_mimetype = 'application/pdf' if doc_url.lower().endswith('.pdf') else 'text/html'
-        print(f"Warning: MIME type not specified. Inferred as '{doc_mimetype}'.")
-
+        log.warning(f"MIME type not specified. Inferred as '{doc_mimetype}'.")
     # 4. Fetch the documentation content from its URL (follow HTTP and HTML meta refresh redirects)
     try:
         from html.parser import HTMLParser
@@ -278,7 +277,7 @@ def get_task_documentation(context: Context, task_name_or_lsid: str) -> Optional
             return resp  # after exhausting hops, return last response
 
         full_url = f"{GENEPATTERN_URL[:-3]}{doc_url}"
-        print(f"Fetching documentation for '{task_name_or_lsid}' from {full_url} (following meta refresh if present)...")
+        log.debug(f"Fetching documentation for '{task_name_or_lsid}' from {full_url} (following meta refresh if present)...")
         response = _fetch_follow_meta(full_url)
         doc_bytes = response.content
 
@@ -293,11 +292,11 @@ def get_task_documentation(context: Context, task_name_or_lsid: str) -> Optional
             doc_mimetype = doc_mimetype or ("application/pdf" if (final_url and isinstance(final_url, str) and final_url.lower().endswith(".pdf")) else "text/html")
 
     except requests.exceptions.RequestException as e:
-        print(f"Error: Network request to fetch documentation failed: {e}")
+        log.warning(f"Network request to fetch documentation failed: {e}")
         return None
 
     # 5. Process the downloaded content based on its type
-    print(f"Processing content with MIME type: {doc_mimetype}...")
+    log.debug(f"Processing content with MIME type: {doc_mimetype}...")
     if "pdf" in doc_mimetype:
         try:
             # Use pypdfium2 to extract text directly from the PDF bytes
@@ -305,62 +304,60 @@ def get_task_documentation(context: Context, task_name_or_lsid: str) -> Optional
             text_content = "\n".join(page.get_textpage().get_text_range() for page in pdf_doc)
             return text_content
         except Exception as e:
-            print(f"Error: Failed to convert PDF documentation to text: {e}")
+            log.warning(f"Failed to convert PDF documentation to text: {e}")
             return None
     elif "text" in doc_mimetype or "html" in doc_mimetype:
         try:
             # Decode the text content, with a fallback for encoding issues
             return doc_bytes.decode('utf-8')
         except UnicodeDecodeError:
-            print("Warning: UTF-8 decoding failed. Falling back to latin-1.")
+            log.warning("UTF-8 decoding failed. Falling back to latin-1.")
             return doc_bytes.decode('latin-1')
     else:
-        print(f"Error: Unsupported documentation MIME type '{doc_mimetype}'.")
+        log.warning(f"Unsupported documentation MIME type '{doc_mimetype}'.")
         return None
 
 # ------------------------------------------------------------------------------
 
-@mcp.tool()
-def install_module(
-    context: Context,
-    zip_file_path: str,
-    privacy: int = 1,
-) -> Dict[str, Any]:
-    """
-    Installs a GenePattern module from a local zip file by uploading it to the server.
+if INSTALL_MODULE_ENABLED:
+    @gp_tool("write")
+    def install_module(
+        context: Context,
+        zip_file_path: str,
+        privacy: int = 1,
+    ) -> Dict[str, Any]:
+        """
+        Installs a GenePattern module from a local zip file by uploading it to the server.
 
-    Sends a multipart/form-data POST request to the /v1/tasks/installModule endpoint.
-    The caller must have appropriate administrative privileges on the GenePattern server.
+        Sends a multipart/form-data POST request to the /v1/tasks/installModule endpoint.
+        The caller must have appropriate administrative privileges on the GenePattern server.
 
-    Args:
-        context: The MCP context.
-        zip_file_path: The absolute or relative path to the module zip file on the local filesystem.
-        privacy: Access level for the installed module.
-                 Use 1 for public (GPConstants.ACCESS_PUBLIC, the default)
-                 or 2 for private (GPConstants.ACCESS_PRIVATE).
+        Args:
+            context: The MCP context.
+            zip_file_path: The absolute or relative path to the module zip file on the local filesystem.
+            privacy: Access level for the installed module.
+                     Use 1 for public (GPConstants.ACCESS_PUBLIC, the default)
+                     or 2 for private (GPConstants.ACCESS_PRIVATE).
 
-    Returns:
-        A dictionary containing the server response, typically:
-        {"status": "success", "message": "Module installed."} on success, or
-        {"status": "failure", "message": "<error details>"} on failure.
-    """
-    import os
+        Returns:
+            A dictionary containing the server response, typically:
+            {"status": "success", "message": "Module installed."} on success, or
+            {"status": "failure", "message": "<error details>"} on failure.
+        """
+        import os
 
-    if not os.path.isfile(zip_file_path):
-        raise FileNotFoundError(f"Module zip file not found: {zip_file_path}")
+        if not os.path.isfile(zip_file_path):
+            raise FileNotFoundError(f"Module zip file not found: {zip_file_path}")
 
-    file_name = os.path.basename(zip_file_path)
+        file_name = os.path.basename(zip_file_path)
 
-    with open(zip_file_path, "rb") as zip_file:
-        files = {"file": (file_name, zip_file, "application/zip")}
-        data = {"privacy": str(privacy)}
-        return _make_request(
-            context,
-            "POST",
-            "/v1/tasks/installModule",
-            files=files,
-            data=data,
-        )
-
-
-
+        with open(zip_file_path, "rb") as zip_file:
+            files = {"file": (file_name, zip_file, "application/zip")}
+            data = {"privacy": str(privacy)}
+            return _make_request(
+                context,
+                "POST",
+                "/v1/tasks/installModule",
+                files=files,
+                data=data,
+            )
