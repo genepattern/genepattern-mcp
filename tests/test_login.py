@@ -210,6 +210,35 @@ class LoginTests(unittest.TestCase):
             self.idle.close()
         self.assertLess(time.monotonic() - start, 5)
 
+    def test_a_browser_that_blocks_doesnt_stop_the_sign_in(self):
+        # text-mode browsers (lynx, w3m): webbrowser.open() returns only when the browser exits
+        release = threading.Event()
+
+        def blocking_open(url):
+            threading.Thread(target=browser, args=(url,), daemon=True).start()
+            release.wait(30)
+            return True
+        stored = []
+        try:
+            with mock.patch("webbrowser.open", blocking_open), \
+                    mock.patch.object(gplogin, "store_token", lambda *a, **k: stored.append(a) or "test"):
+                user = gplogin.login(self.gp_url, "genepattern-test", "tester", timeout=20, out=io.StringIO())
+        finally:
+            release.set()
+        self.assertEqual(user, "alice")
+        self.assertEqual(len(stored), 1)
+
+    def test_timeout_with_a_browser_that_blocks(self):
+        release = threading.Event()
+        start = time.monotonic()
+        try:
+            with mock.patch("webbrowser.open", lambda url: release.wait(30)):
+                with self.assertRaises(gplogin.LoginError):
+                    gplogin.login(self.gp_url, "genepattern-test", "tester", timeout=1, out=io.StringIO())
+        finally:
+            release.set()
+        self.assertLess(time.monotonic() - start, 5)
+
     def test_timeout(self):
         with mock.patch("webbrowser.open", lambda url: True):
             with self.assertRaises(gplogin.LoginError) as e:
@@ -227,14 +256,16 @@ class LoginTests(unittest.TestCase):
 
     def test_default_keychain_name(self):
         name = gplogin.default_keychain_name
-        self.assertEqual(name("https://ittest4.burnham.org/gp"), "genepattern-ittest4.burnham.org")
-        self.assertEqual(name("https://GP.Example.org:443/gp/"), "genepattern-gp.example.org")
-        self.assertEqual(name("http://127.0.0.1:8080/gp"), "genepattern-127.0.0.1-8080")
-        self.assertEqual(name("https://gp.example.org/gp2"), "genepattern-gp.example.org-gp2")
-        # different servers never share an entry
-        names = {name(u) for u in ("https://gp.example.org/gp", "https://gp.other.org/gp",
-                                   "https://gp.example.org:8443/gp", "https://gp.example.org/test/gp")}
-        self.assertEqual(len(names), 4)
+        self.assertRegex(name("https://ittest4.burnham.org/gp"), r"^genepattern-ittest4\.burnham\.org-[0-9a-f]{12}$")
+        # the same server written differently: the same entry
+        self.assertEqual(name("https://GP.Example.org:443/gp/"), name("https://gp.example.org/gp"))
+        # different servers never share an entry, including the cases from review
+        urls = ["https://gp.example.org/gp", "https://gp.other.org/gp", "https://gp.example.org:8443/gp",
+                "https://gp.example.org/test/gp", "https://gp.example.org/a/b", "https://gp.example.org/a-b",
+                "http://gp.example.org/gp", "http://gp.example.org:443/gp", "https://gp.example.org:80/gp",
+                "http://127.0.0.1:8080/gp", "http://[::1]:8080/gp"]
+        names = [name(u) for u in urls]
+        self.assertEqual(len(set(names)), len(urls), names)
         for n in names:
             self.assertRegex(n, gplogin._SAFE_FOR_SECURITY.pattern)
 

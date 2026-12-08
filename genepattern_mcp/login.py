@@ -206,18 +206,21 @@ def _error_text(r):
 
 # ---- the keychain
 
-def default_keychain_name(gp_url):
-    """genepattern-<host>[-<port>][-<path>], from the whole server address, so two servers never
-    share an entry (a start script reading one server's entry must not get another server's token).
-    The usual /gp path is left out: https://gp.example.org/gp gives genepattern-gp.example.org."""
+def canonical_server(gp_url):
+    """scheme://host:port/path, lower-case scheme and host, the port always given, no trailing slash."""
     u = urlparse(gp_url)
-    name = "genepattern-" + (u.hostname or "server").lower()
-    if u.port and u.port != {"https": 443, "http": 80}.get(u.scheme):
-        name += f"-{u.port}"
-    path = u.path.strip("/")
-    if path and path != "gp":
-        name += "-" + re.sub(r"[^A-Za-z0-9._-]+", "-", path)
-    return name
+    scheme = u.scheme.lower()
+    port = u.port or {"https": 443, "http": 80}.get(scheme)
+    return f"{scheme}://{(u.hostname or '').lower()}:{port}/{u.path.strip('/')}"
+
+
+def default_keychain_name(gp_url):
+    """genepattern-<host>-<digest>: the host name to read, and 12 hex digits of the SHA-256 of the
+    whole canonical address (scheme, host, port, path), so different servers never share an entry
+    (a start script reading one server's entry must not get another server's token)."""
+    digest = hashlib.sha256(canonical_server(gp_url).encode("utf-8")).hexdigest()[:12]
+    host = re.sub(r"[^a-z0-9.-]+", "-", (urlparse(gp_url).hostname or "server").lower())
+    return f"genepattern-{host}-{digest}"
 
 
 def store_token(service, account, token, keychain_file=None):
@@ -261,6 +264,13 @@ def _store_macos(service, account, token, keychain_file):
 
 # ---- the command
 
+def _open_browser(url):
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+
+
 def login(gp_url, keychain_name, account, verify=True, timeout=300, open_browser=True, keychain_file=None,
           out=sys.stderr):
     """Run the whole sign-in. Returns the GenePattern user ID."""
@@ -272,10 +282,9 @@ def login(gp_url, keychain_name, account, verify=True, timeout=300, open_browser
         print("Sign in to GenePattern in your browser.", file=out)
         print(f"If no browser window opens, open this address:\n\n    {url}\n", file=out, flush=True)
         if open_browser:
-            try:
-                webbrowser.open(url)
-            except Exception:
-                pass
+            # in its own thread: with a text-mode browser (lynx, w3m) open() doesn't return until
+            # the browser exits, and the listener and the deadline must already be running by then
+            threading.Thread(target=_open_browser, args=(url,), daemon=True).start()
         result = wait_for_callback(server, timeout)
     finally:
         server.server_close()
@@ -294,8 +303,8 @@ def main(argv=None):
                                 description="Sign in to GenePattern in the browser and keep a token in the keychain.")
     p.add_argument("--genepattern", "-g", default=os.getenv("GENEPATTERN_URL"),
                    help="GenePattern server URL, including /gp (env GENEPATTERN_URL)")
-    p.add_argument("--keychain-name", help="keychain entry (service) name; default genepattern-<server host name>, "
-                        "plus the port and path when they aren't the usual ones")
+    p.add_argument("--keychain-name", help="keychain entry (service) name; default genepattern-<server host name>-<code>, "
+                        "where the code is derived from the whole server address")
     p.add_argument("--account", default=None, help="keychain account name; default your login name")
     p.add_argument("--ca-bundle", default=os.getenv("GENEPATTERN_CA_BUNDLE"),
                    help="CA certificate file for a server with an internal CA (env GENEPATTERN_CA_BUNDLE; "
