@@ -11,12 +11,14 @@ import json
 import os
 import re
 import secrets
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import textwrap
 import threading
+import time
 import types
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -178,6 +180,36 @@ class LoginTests(unittest.TestCase):
         self.assertIn("code expired", str(e.exception))
         self.assertEqual(self.stored, [])
 
+    def test_idle_connections_dont_block_the_callback(self):
+        idle = []
+
+        def open_idle_connections(url):
+            port = urlparse(parse_qs(urlparse(url).query)["redirect_uri"][0]).port
+            for _ in range(3):  # like a browser's spare connections: connect, send nothing
+                idle.append(socket.create_connection(("127.0.0.1", port)))
+        try:
+            start = time.monotonic()
+            user, _ = self.run_login(before=open_idle_connections, timeout=20)
+            self.assertEqual(user, "alice")
+            self.assertLess(time.monotonic() - start, gplogin.CONNECTION_TIMEOUT)
+        finally:
+            for s in idle:
+                s.close()
+
+    def test_timeout_with_an_idle_connection(self):
+        def fake_open(url):
+            port = urlparse(parse_qs(urlparse(url).query)["redirect_uri"][0]).port
+            self.idle = socket.create_connection(("127.0.0.1", port))
+            return True
+        start = time.monotonic()
+        try:
+            with mock.patch("webbrowser.open", fake_open):
+                with self.assertRaises(gplogin.LoginError):
+                    gplogin.login(self.gp_url, "genepattern-test", "tester", timeout=1, out=io.StringIO())
+        finally:
+            self.idle.close()
+        self.assertLess(time.monotonic() - start, 5)
+
     def test_timeout(self):
         with mock.patch("webbrowser.open", lambda url: True):
             with self.assertRaises(gplogin.LoginError) as e:
@@ -194,8 +226,17 @@ class LoginTests(unittest.TestCase):
         self.assertNotEqual(gplogin.pkce_pair()[0], verifier)
 
     def test_default_keychain_name(self):
-        self.assertEqual(gplogin.default_keychain_name("https://ittest4.burnham.org/gp"), "genepattern-ittest4")
-        self.assertEqual(gplogin.default_keychain_name("http://127.0.0.1:8080/gp"), "genepattern-127.0.0.1")
+        name = gplogin.default_keychain_name
+        self.assertEqual(name("https://ittest4.burnham.org/gp"), "genepattern-ittest4.burnham.org")
+        self.assertEqual(name("https://GP.Example.org:443/gp/"), "genepattern-gp.example.org")
+        self.assertEqual(name("http://127.0.0.1:8080/gp"), "genepattern-127.0.0.1-8080")
+        self.assertEqual(name("https://gp.example.org/gp2"), "genepattern-gp.example.org-gp2")
+        # different servers never share an entry
+        names = {name(u) for u in ("https://gp.example.org/gp", "https://gp.other.org/gp",
+                                   "https://gp.example.org:8443/gp", "https://gp.example.org/test/gp")}
+        self.assertEqual(len(names), 4)
+        for n in names:
+            self.assertRegex(n, gplogin._SAFE_FOR_SECURITY.pattern)
 
     # ---- the command line, in a separate process
 
@@ -205,8 +246,8 @@ class LoginTests(unittest.TestCase):
         if sys.platform == "darwin":
             env["PATH"] = fake_security(tmp) + os.pathsep + env["PATH"]
         else:
-            env["PYTHONPATH"] += os.pathsep + fake_keyring_backend(tmp)
-            env["PYTHON_KEYRING_BACKEND"] = "fakebackend.FileKeyring"
+            # a stand-in keyring module, ahead of any installed one: keyring is optional
+            env["PYTHONPATH"] = fake_keyring_module(tmp) + os.pathsep + env["PYTHONPATH"]
             env["FAKE_KEYRING_FILE"] = os.path.join(tmp, "keyring.json")
         proc = subprocess.Popen([sys.executable, "-m", "genepattern_mcp.login", "--genepattern", self.gp_url,
                                  "--no-browser", "--keychain-name", "genepattern-cli", "--account", "tester",
@@ -229,7 +270,8 @@ class LoginTests(unittest.TestCase):
             self.assertNotIn(token, text)
             self.assertNotIn(code, text)
         if sys.platform == "darwin":
-            calls = json.load(open(os.path.join(tmp, "security-calls.json")))
+            with open(os.path.join(tmp, "security-calls.json")) as f:
+                calls = json.load(f)
             self.assertTrue(all(token not in " ".join(c["argv"]) for c in calls))   # never on a command line
             self.assertIn(token, calls[0]["stdin"])                                # only on stdin
             self.assertIn('-s "genepattern-cli"', calls[0]["stdin"])
@@ -292,26 +334,22 @@ def fake_security(tmp):
     return bindir
 
 
-def fake_keyring_backend(tmp):
-    """A keyring backend that keeps passwords in a JSON file (for the non-macOS command-line test)."""
+def fake_keyring_module(tmp):
+    """A `keyring` module stand-in that keeps passwords in a JSON file (for the non-macOS
+    command-line test), so the test doesn't need the optional keyring package."""
     moddir = os.path.join(tmp, "mods")
-    os.makedirs(moddir)
-    with open(os.path.join(moddir, "fakebackend.py"), "w") as f:
+    os.makedirs(os.path.join(moddir, "keyring"))
+    with open(os.path.join(moddir, "keyring", "__init__.py"), "w") as f:
         f.write(textwrap.dedent("""\
             import json, os
-            from keyring.backend import KeyringBackend
-            class FileKeyring(KeyringBackend):
-                priority = 1
-                def _load(self):
-                    p = os.environ["FAKE_KEYRING_FILE"]
-                    return json.load(open(p)) if os.path.exists(p) else {}
-                def set_password(self, service, username, password):
-                    d = self._load(); d[service + "/" + username] = password
-                    json.dump(d, open(os.environ["FAKE_KEYRING_FILE"], "w"))
-                def get_password(self, service, username):
-                    return self._load().get(service + "/" + username)
-                def delete_password(self, service, username):
-                    pass
+            def _load():
+                p = os.environ["FAKE_KEYRING_FILE"]
+                return json.load(open(p)) if os.path.exists(p) else {}
+            def set_password(service, username, password):
+                d = _load(); d[service + "/" + username] = password
+                json.dump(d, open(os.environ["FAKE_KEYRING_FILE"], "w"))
+            def get_password(service, username):
+                return _load().get(service + "/" + username)
             """))
     return moddir
 

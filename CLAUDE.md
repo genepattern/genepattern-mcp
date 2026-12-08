@@ -1,17 +1,17 @@
 # Guidance for agents working on genepattern-mcp
 
 genepattern-mcp is an MCP server that lets AI assistants use a GenePattern server through its REST
-API. Read this first, then `docs/2.0-plan.md` (the plan for 2.0 and later), then `README.md` (what
-users see).
+API. Read this first, then `README.md` (what users see). Planning notes, such as a 2.0 plan in
+`docs/`, are kept locally by the maintainers and aren't committed; read one if it's present.
 
 ## Where things stand
 
 - `main` is the 1.x server: about 50 tools, roughly one per GenePattern REST call
   (`genepattern_mcp/*.py`), with the safety work from PR #4 (tool kinds and annotations,
   `--read-only`, opt-in `install_module`, stderr-only logging without tokens).
-- 2.0 is planned in `docs/2.0-plan.md`: task-level tools, a GenePattern skill, and a browser login.
-  Its release step 1 is to branch `1.x` from `main` before 2.0 work lands there; GenePattern Copilot
-  stays on `1.x` (it uses `HeaderAuthHandler` and the 1.x tools) until it moves to 2.x.
+- 2.0 is planned: task-level tools (find, describe, run, check and read the results of a module), a
+  GenePattern skill, and a browser login. Branch `1.x` keeps the 1.x server; GenePattern Copilot
+  stays on it (it uses `HeaderAuthHandler` and the 1.x tools) until it moves to 2.x.
 - The first 2.0 piece is the browser login, `python -m genepattern_mcp.login` (`genepattern_mcp/login.py`,
   tests in `tests/test_login.py`), so users whose GenePattern accounts come from Okta, and have no
   GenePattern password, can still get a token. It works with the 1.x server too. On macOS it stores

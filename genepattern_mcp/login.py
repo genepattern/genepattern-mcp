@@ -31,9 +31,10 @@ import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import requests
@@ -41,6 +42,8 @@ import requests
 CLIENT_ID = "genepattern-mcp"
 CALLBACK_PATH = "/callback"
 HTTP_TIMEOUT = 30
+# seconds the listener waits for an accepted connection to send its request
+CONNECTION_TIMEOUT = 10
 # what may go into a `security -i` command line between double quotes without escaping
 _SAFE_FOR_SECURITY = re.compile(r"^[A-Za-z0-9._@~+/=:-]+$")
 
@@ -76,13 +79,29 @@ _PAGE = """<!DOCTYPE html>
 <body style="font-family: sans-serif; margin: 3em;"><h2>{title}</h2><p>{text}</p></body></html>"""
 
 
-class _CallbackServer(HTTPServer):
-    """Accepts one redirect to /callback carrying the expected state; ignores everything else."""
+class _CallbackServer(ThreadingHTTPServer):
+    """Accepts one redirect to /callback carrying the expected state; ignores everything else.
+
+    Each connection is handled in its own thread, with a read timeout, so a connection that never
+    sends a request (browsers open spare ones) can't hold up the real callback or the deadline.
+    """
+    daemon_threads = True
 
     def __init__(self, state):
         super().__init__(("127.0.0.1", 0), _CallbackHandler)
         self.expected_state = state
         self.result = None  # {"code": ...} or {"error": ..., "error_description": ...}
+        self.done = threading.Event()
+        self._lock = threading.Lock()
+
+    def finish_with(self, result):
+        """Record the first result; False if there already was one."""
+        with self._lock:
+            if self.result is not None:
+                return False
+            self.result = result
+            self.done.set()
+            return True
 
     @property
     def redirect_uri(self):
@@ -90,6 +109,8 @@ class _CallbackServer(HTTPServer):
 
 
 class _CallbackHandler(BaseHTTPRequestHandler):
+    timeout = CONNECTION_TIMEOUT  # socket timeout for reading the request
+
     def log_message(self, *args):
         # the default logs each request line to stderr, which would show the code
         pass
@@ -115,26 +136,29 @@ class _CallbackHandler(BaseHTTPRequestHandler):
             return self._page(400, "Sign-in not recognised",
                               "This doesn't match the sign-in started from your terminal. Close this tab and try again.")
         if "error" in q:
-            self.server.result = {"error": q["error"], "error_description": q.get("error_description", "")}
-            return self._page(400, "Sign-in failed",
-                              f"GenePattern refused the sign-in: {q.get('error_description') or q['error']}")
-        if not q.get("code"):
-            self.server.result = {"error": "no_code", "error_description": "GenePattern sent no code"}
-            return self._page(400, "Sign-in failed", "GenePattern sent no code.")
-        self.server.result = {"code": q["code"]}
-        self._page(200, "Signed in to GenePattern", "You can close this tab and go back to the terminal.")
+            result = {"error": q["error"], "error_description": q.get("error_description", "")}
+            page = (400, "Sign-in failed", f"GenePattern refused the sign-in: {q.get('error_description') or q['error']}")
+        elif not q.get("code"):
+            result = {"error": "no_code", "error_description": "GenePattern sent no code"}
+            page = (400, "Sign-in failed", "GenePattern sent no code.")
+        else:
+            result = {"code": q["code"]}
+            page = (200, "Signed in to GenePattern", "You can close this tab and go back to the terminal.")
+        if not self.server.finish_with(result):
+            return self._page(400, "Already done", "This sign-in has already finished. You can close this tab.")
+        self._page(*page)
 
 
 def wait_for_callback(server, timeout):
     """Serve the listener until a matching redirect arrives or timeout seconds pass."""
-    deadline = time.monotonic() + timeout
-    while server.result is None:
-        left = deadline - time.monotonic()
-        if left <= 0:
+    serving = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True)
+    serving.start()
+    try:
+        if not server.done.wait(timeout):
             raise LoginError(f"No sign-in within {int(timeout)} seconds. Run the command again.")
-        server.timeout = min(left, 1.0)
-        server.handle_request()
-    return server.result
+        return server.result
+    finally:
+        server.shutdown()
 
 
 # ---- talking to GenePattern
@@ -183,9 +207,17 @@ def _error_text(r):
 # ---- the keychain
 
 def default_keychain_name(gp_url):
-    host = urlparse(gp_url).hostname or "server"
-    first = host if re.match(r"^[0-9.]+$|^\[|:", host) else host.split(".")[0]
-    return f"genepattern-{first}"
+    """genepattern-<host>[-<port>][-<path>], from the whole server address, so two servers never
+    share an entry (a start script reading one server's entry must not get another server's token).
+    The usual /gp path is left out: https://gp.example.org/gp gives genepattern-gp.example.org."""
+    u = urlparse(gp_url)
+    name = "genepattern-" + (u.hostname or "server").lower()
+    if u.port and u.port != {"https": 443, "http": 80}.get(u.scheme):
+        name += f"-{u.port}"
+    path = u.path.strip("/")
+    if path and path != "gp":
+        name += "-" + re.sub(r"[^A-Za-z0-9._-]+", "-", path)
+    return name
 
 
 def store_token(service, account, token, keychain_file=None):
@@ -262,7 +294,8 @@ def main(argv=None):
                                 description="Sign in to GenePattern in the browser and keep a token in the keychain.")
     p.add_argument("--genepattern", "-g", default=os.getenv("GENEPATTERN_URL"),
                    help="GenePattern server URL, including /gp (env GENEPATTERN_URL)")
-    p.add_argument("--keychain-name", help="keychain entry (service) name; default genepattern-<server host>")
+    p.add_argument("--keychain-name", help="keychain entry (service) name; default genepattern-<server host name>, "
+                        "plus the port and path when they aren't the usual ones")
     p.add_argument("--account", default=None, help="keychain account name; default your login name")
     p.add_argument("--ca-bundle", default=os.getenv("GENEPATTERN_CA_BUNDLE"),
                    help="CA certificate file for a server with an internal CA (env GENEPATTERN_CA_BUNDLE; "
