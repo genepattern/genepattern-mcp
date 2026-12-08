@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "genepattern-mcp"
+version = "2.0.0.dev0"
+description = "An MCP server that lets AI assistants find, run and read GenePattern analyses"
+readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+requires-python = ">=3.11,<3.15"
+dependencies = [
+    "mcp>=1.30,<2",          # a 2.x SDK changes the server and auth APIs: moving to it is a separate step
+    "httpx>=0.28,<1",
+    "pydantic>=2.7,<3",
+    "requests>=2.31,<3",     # the browser login's token exchange
+]
+
+[project.optional-dependencies]
+# where the login keeps the token on Linux and Windows (macOS uses its built-in `security` tool)
+keyring = ["keyring>=25"]
+
+[project.scripts]
+genepattern-mcp = "genepattern_mcp.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/genepattern/genepattern-mcp"
+
+[tool.hatch.build.targets.wheel]
+packages = ["genepattern_mcp"]
+
+[tool.hatch.build.targets.sdist]
+include = ["genepattern_mcp", "tests", "README.md", "LICENSE", "requirements.txt", "server.py", "get-token.py"]

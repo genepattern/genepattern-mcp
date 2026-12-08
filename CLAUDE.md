@@ -6,19 +6,32 @@ API. Read this first, then `README.md` (what users see). Planning notes, such as
 
 ## Where things stand
 
-- `main` is the 1.x server: about 50 tools, roughly one per GenePattern REST call
-  (`genepattern_mcp/*.py`), with the safety work from PR #4 (tool kinds and annotations,
-  `--read-only`, opt-in `install_module`, stderr-only logging without tokens).
-- 2.0 is planned: task-level tools (find, describe, run, check and read the results of a module), a
-  GenePattern skill, and a browser login. Branch `1.x` keeps the 1.x server; GenePattern Copilot
-  stays on it (it uses `HeaderAuthHandler` and the 1.x tools) until it moves to 2.x.
-- The first 2.0 piece is the browser login, `python -m genepattern_mcp.login` (`genepattern_mcp/login.py`,
-  tests in `tests/test_login.py`), so users whose GenePattern accounts come from Okta, and have no
-  GenePattern password, can still get a token. It works with the 1.x server too. On macOS it stores
-  the token with the `security` tool (token on stdin, never on a command line); elsewhere it needs the
-  optional `keyring` package, which isn't in `requirements.txt`. 2.0's packaging step turns it into
-  the `genepattern-mcp login` command.
+- Branches: `main` is the current release (1.x tools plus the browser login); `1.x` keeps the 1.x
+  server for GenePattern Copilot; **`2.0` is where 2.0 is built**. Work on a feature branch from
+  `2.0` and open PRs into `2.0`; it's merged into `main` once, at the 2.0 release, so users who
+  `git pull` `main` never get half-built 2.0 code.
+- 2.0 (on `2.0`): task-level tools (find, describe, run, check and read the results of a module), a
+  GenePattern skill, and the browser login. The 1.x tool modules are gone from this branch.
 - Branches `GP-10005` and `memleak_reduction` are old open PRs (#2, #3), unrelated to 2.0.
+
+## 2.0 code layout (`genepattern_mcp/`)
+
+- `cli.py`: the `genepattern-mcp` command (`serve`, `login`); parses options and environment into
+  `Settings` once, and sets up logging. `__main__.py` makes `python -m genepattern_mcp` the same.
+- `settings.py`: `Settings` (frozen Pydantic model). Nothing else reads environment variables.
+- `app.py`: `create_server(settings, auth=None, client=None)` builds the FastMCP server; `TOOL_KINDS`
+  and `ToolRegistry` (annotations per kind; `--read-only` keeps only read tools).
+- `tools/`: one module per area, each with `register(registry, gp)`; tools return Pydantic models
+  (structured output) and reach GenePattern only through the client.
+- `client.py`: `GenePatternClient`, the only code that calls the REST API (async `httpx`, timeouts,
+  `--ca-bundle`), with typed methods and `GenePatternError` messages that say what to do.
+- `auth.py`: `AuthHandler` and `TokenAuth` (GENEPATTERN_KEY, else the keychain entry; re-read after a
+  401, so a new login works without restarting the server).
+- `keychain.py`: reading and writing the token (macOS `security`, token on stdin; else optional
+  `keyring`). `login.py`: the browser login (`genepattern-mcp login`).
+- `server.py` (repo root): wrapper so 1.x start scripts (`python server.py --transport stdio ...`) keep
+  working for one release; it refuses HTTP transports, `--install-module` and other auth handlers.
+- Only stdio in 2.0; an HTTP transport comes back with Okta-based auth later.
 
 ## Working rules
 
@@ -27,15 +40,17 @@ API. Read this first, then `README.md` (what users see). Planning notes, such as
 - Python 3.11 to 3.14. Pin the MCP SDK below 2 (`mcp>=1.30,<2`); moving to a 2.x SDK is a separate,
   deliberate step.
 - Tests need no GenePattern server: `python -m unittest discover -s tests -v`. They start the real
-  server over stdio and HTTP against a small fake GenePattern in `tests/test_server.py`. Add tests
-  with every change, and keep the existing ones passing.
+  server over stdio against a small fake GenePattern (`tests/test_server.py`, which mimics b444's
+  responses, including Tomcat HTML error pages), and the keychain stand-ins are in `tests/fakes.py`.
+  Add tests with every change, and keep the existing ones passing. Install the package with
+  `pip install -e .` to get the `genepattern-mcp` command.
 - Never log or print tokens, passwords, request bodies or tool results. Logs go to stderr only (in
   stdio mode stdout carries the protocol). `--log-level` applies only to the `genepattern_mcp`
   logger; keep library loggers (`mcp`, `httpx`, `httpcore`, `urllib3`) at WARNING, because at DEBUG
   they log headers or whole messages.
-- Every tool is registered with `gp_tool(kind)` (`read`, `read_web`, `write` or `destructive`); the
-  kind sets the MCP annotations, and `--read-only` registers only `read` and `read_web` tools. The
-  tests check each tool's annotations: update them when adding or changing tools.
+- Every tool is registered with `registry.add(kind, fn)` (`read`, `read_web`, `write` or
+  `destructive`); the kind sets the MCP annotations, and `--read-only` registers only `read` and
+  `read_web` tools. The tests check each tool's annotations: update them when adding tools.
 - Tools never take a `user` argument; the server acts as the user the token belongs to.
 - Tokens: never store one in a file the user didn't ask for; the browser login stores it in the
   system keychain. Never put a real token in tests or docs.
@@ -50,6 +65,10 @@ API. Read this first, then `README.md` (what users see). Planning notes, such as
   (`authorization_code` and `password` grants, form-encoded body). Tokens last one day, and until
   GenePattern keeps them in its database (2.0 plan, phase b), all tokens end when the server
   restarts.
+- Checked against b444: `/rest/v1/config/{user,admin,gp-version}` answer `{"result": ...}`;
+  `/rest/v1/disk` answers numProcessingJobs, maxSimultaneousJobs, diskUsageTotal {displayValue,
+  numBytes}, diskQuota (null without a quota) and aboveQuota; `/rest/v1/config/system-message` needs
+  `Accept: text/html` (406 otherwise). Errors such as 401 come back as Tomcat HTML pages, not JSON.
 - Servers older than b442 read the token request's parameters only from the query string;
   `get-token.py` falls back to that.
 - Lab-specific material (the SBP server, its Slurm cluster, setup guides, lab skill references)
