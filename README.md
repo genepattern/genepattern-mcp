@@ -83,6 +83,25 @@ python get-token.py -s https://YOUR.GENEPATTERN.SERVER/gp -u YOUR_USERNAME
 The helper sends the password in the request body, not the URL. Tokens from GenePattern last one day
 and end when the GenePattern server restarts; run the helper again to get a new one.
 
+**Option C — Sign in through the browser (no password needed):**
+```bash
+python -m genepattern_mcp.login --genepattern https://YOUR.GENEPATTERN.SERVER/gp
+# Opens GenePattern's sign-in page; afterwards the token is saved in your keychain. The command
+# prints the entry's name: by default genepattern-<server host name>-<code from the whole address>,
+# e.g. genepattern-gp.example.org-0123456789ab. Choose a simpler one with --keychain-name, e.g.
+# --keychain-name genepattern-myserver. The token is never shown.
+```
+
+This works however your GenePattern server signs users in (its own login page, or a single sign-on
+service such as Okta), so it also suits accounts that have no GenePattern password. It needs
+GenePattern v3.9_12072026_b442 or later. On macOS the token goes into the login keychain; read it
+when starting the MCP server:
+```bash
+export GENEPATTERN_KEY="$(security find-generic-password -a "$USER" -s genepattern-myserver -w)"
+```
+On Linux and Windows, install the `keyring` package first (`pip install keyring`). For a server whose
+certificate comes from an internal CA, add `--ca-bundle /path/to/ca.crt`.
+
 ---
 
 ## Quick Start
