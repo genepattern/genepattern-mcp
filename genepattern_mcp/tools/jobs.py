@@ -200,7 +200,7 @@ def _gct_shape(lines: List[str]) -> Optional[str]:
 
 def _lines(data: bytes, complete: bool) -> List[str]:
     lines = data.decode("utf-8", "replace").splitlines()
-    if not complete and lines:
+    if not complete and lines and not data.endswith((b"\n", b"\r")):
         lines = lines[:-1]  # the last line was cut off
     return lines
 
@@ -393,7 +393,9 @@ def prepare_image(data: bytes, ext: str, limit: Optional[int] = None) -> Tuple[b
             img = im.convert("RGB")
         elif im.mode in ("RGB", "RGBA", "L", "LA"):
             img = im.copy()
-        else:                         # palette, 1-bit, 16-bit and float images: to 8-bit, so scaling is smooth
+        elif im.mode == "F" or im.mode.startswith("I"):
+            img = _to_8bit(im)        # 16-bit, 32-bit and float grayscale: stretched, not clipped
+        else:                         # palette and 1-bit images: to 8-bit, so scaling is smooth
             alpha = "A" in im.getbands() or "transparency" in im.info
             img = im.convert("RGBA" if alpha else "RGB")
     mime = {"JPEG": "image/jpeg", "WEBP": "image/webp", "PNG": "image/png"}[fmt]
@@ -410,6 +412,16 @@ def prepare_image(data: bytes, ext: str, limit: Optional[int] = None) -> Tuple[b
         # encoded size grows roughly with the pixel count
         scale *= min(0.9, max(0.3, (limit / len(out)) ** 0.5 * 0.95))
     raise ValueError("could not make the image small enough")
+
+
+def _to_8bit(im):
+    """A 16-bit, 32-bit or float grayscale image as 8-bit grayscale, with its own range stretched over 0-255.
+    Converting directly would clip (every 16-bit value over 255 turns white), erasing the image."""
+    from PIL import Image
+    f = (im.convert("I") if im.mode.startswith("I;") else im).convert("F")
+    low, high = f.getextrema()
+    scale = 255.0 / (high - low) if high > low else 0.0
+    return f.point(lambda v: v * scale - low * scale).convert("L", dither=Image.Dither.NONE)
 
 
 def _check_id(job_id) -> int:
@@ -436,7 +448,13 @@ def _find_file(files: List[dict], name: str) -> Optional[dict]:
 async def _wait(gp: GenePatternClient, job_id: str, seconds: int, ctx: Optional[Context]):
     start = time.monotonic()
     while True:
-        status = await gp.job_status(job_id)
+        remaining = seconds - (time.monotonic() - start)
+        if remaining <= 0:
+            return
+        try:   # each status check gets only the time that's left
+            status = await asyncio.wait_for(gp.job_status(job_id), timeout=remaining)
+        except asyncio.TimeoutError:
+            return
         if status.get("isFinished"):
             return
         elapsed = time.monotonic() - start

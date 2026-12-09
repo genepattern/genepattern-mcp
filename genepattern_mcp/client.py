@@ -70,16 +70,21 @@ class GenePatternClient:
 
     async def _cached(self, key: str, fetch: Callable[[], Awaitable[Any]], seconds: float = MODULE_LIST_SECONDS):
         """A value fetched for the current credentials, reused for a few minutes. A new login (different
-        credentials) fetches it again, so nothing cached for one account is shown to another."""
-        creds = await self.auth.credentials()
-        if creds is None:
-            raise GenePatternError(self.auth.unauthorized_message(False))
-        hit = self._cache.get(key)
-        if hit and creds.same_as(hit[0]) and hit[1] > time.monotonic():
-            return hit[2]
-        value = await fetch()
-        self._cache[key] = (await self.auth.credentials(), time.monotonic() + seconds, value)
-        return value
+        credentials) fetches it again, so nothing cached for one account is shown to another. If the
+        credentials change while fetching (a new login, picked up after a 401), the value isn't cached
+        and is fetched again for the new credentials."""
+        for _ in range(3):
+            creds = await self.auth.credentials()
+            if creds is None:
+                raise GenePatternError(self.auth.unauthorized_message(False))
+            hit = self._cache.get(key)
+            if hit and creds.same_as(hit[0]) and hit[1] > time.monotonic():
+                return hit[2]
+            value = await fetch()
+            if creds.same_as(await self.auth.credentials()):
+                self._cache[key] = (creds, time.monotonic() + seconds, value)
+                return value
+        raise GenePatternError("The GenePattern login kept changing during the request; try again.")
 
     async def request(self, method: str, path: str, *, accept: str = "application/json",
                       max_bytes: Optional[int] = None, not_found: Optional[str] = None, **kwargs) -> httpx.Response:
@@ -87,8 +92,13 @@ class GenePatternClient:
 
         path is under /rest unless it's a full URL (only ever one built from settings.genepattern_url).
         With max_bytes, reads at most that much of the body into response.partial = (bytes, complete).
-        not_found replaces the message for a 404."""
+        not_found replaces the message for a 404. params may be an async function returning the query
+        parameters, called for each attempt, so values that depend on the account (the user ID) are
+        rebuilt when a refresh after a 401 brings different credentials."""
+        params_fn = kwargs.pop("params") if callable(kwargs.get("params")) else None
         for attempt in (1, 2):
+            if params_fn is not None:
+                kwargs["params"] = await params_fn()
             creds = await self.auth.credentials()
             headers = {"Accept": accept, **(creds.headers() if creds else {})}
             try:
@@ -207,15 +217,17 @@ class GenePatternClient:
         unless user_id names another user or all_users is set (GenePattern allows both only for admins;
         callers check first). userId is always sent otherwise: without it, GenePattern returns every
         user's jobs to an admin."""
-        params = {"page": page, "pageSize": page_size,
-                  "includeChildren": "false", "includeInputParams": "false", "includeOutputFiles": "true",
-                  "includePermissions": "false", "prettyPrint": "false"}
-        if not all_users:
-            params["userId"] = user_id or await self.current_user_cached()
-        if module:
-            params["module"] = module
-        if tag:
-            params["tag"] = tag
+        async def params():   # rebuilt on a retry, so a new login's search is for the new account
+            p = {"page": page, "pageSize": page_size,
+                 "includeChildren": "false", "includeInputParams": "false", "includeOutputFiles": "true",
+                 "includePermissions": "false", "prettyPrint": "false"}
+            if not all_users:
+                p["userId"] = user_id or await self.current_user_cached()
+            if module:
+                p["module"] = module
+            if tag:
+                p["tag"] = tag
+            return p
         data = await self.get_json("/v1/jobs", params=params)
         if not isinstance(data, dict) or not isinstance(data.get("items"), list):
             raise GenePatternError("GenePattern sent an unexpected job list.")

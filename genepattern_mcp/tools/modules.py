@@ -120,12 +120,13 @@ def _param_type(attrs: Dict[str, str]) -> str:
 
 
 def _multiple(num_values: str) -> bool:
-    """GenePattern writes numValues as e.g. 0..1, 1, 1+, 0+, 1..5."""
-    num_values = (num_values or "").strip()
-    if num_values.endswith("+"):
-        return True
-    m = re.match(r"^\d+\.\.(\d+)$", num_values)
-    return bool(m and int(m.group(1)) > 1)
+    """Whether a parameter takes more than one value. GenePattern writes numValues as a count (1, 2),
+    a range (0..1, 1..5), or a minimum with + (0+, 1+)."""
+    m = re.match(r"^(\d+)(?:\.\.(\d+))?(\+)?$", (num_values or "").replace(" ", ""))
+    if not m:
+        return False
+    low, high, more = int(m.group(1)), m.group(2), m.group(3)
+    return bool(more) or int(high or low) > 1
 
 
 def _parameter(entry: dict) -> Parameter:
@@ -266,7 +267,10 @@ async def _documentation(gp: GenePatternClient, result: ModuleDescription, inclu
     if not include_docs:
         return
     ctype = r.headers.get("Content-Type", "").lower()
-    data, _ = r.partial
+    data, complete = r.partial
+    if not complete:
+        result.notes.append(f"The documentation is over {DOC_MAX_BYTES // 1_000_000} MB, so only its start is "
+                            "here; documentation_url has all of it.")
     if "html" in ctype or "text/plain" in ctype:
         text = data.decode("utf-8", "replace")
         text = _doc_text(text) if "html" in ctype else text

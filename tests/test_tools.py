@@ -9,6 +9,7 @@ import io
 import json
 import os
 import sys
+import time
 import unittest
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -23,9 +24,11 @@ from genepattern_mcp.auth import TokenAuth  # noqa: E402
 from genepattern_mcp.client import GenePatternClient  # noqa: E402
 from genepattern_mcp.settings import Settings  # noqa: E402
 from genepattern_mcp.tools import jobs as jobs_module  # noqa: E402
+from genepattern_mcp.tools import modules as modules_module  # noqa: E402
 
 GP = "https://gp.example.org/gp"
 TOKEN = "tok-7b1e"
+TOKEN_BOB = "tok-b0b2"
 LSID = "urn:lsid:broad.mit.edu:cancer.software.genepattern.module.analysis:00020:5"
 
 
@@ -76,6 +79,7 @@ PREPROCESS = {
             "choices": [{"value": "", "label": ""}] + [
                 {"value": f"https://data.example.org/gtf/g{i}.gtf", "label": f"g{i}.gtf"} for i in range(60)]}),
         param("extra", "more inputs", optional="on", TYPE="FILE", ptype="java.io.File", num="0+"),
+        param("pair", "exactly two files", TYPE="FILE", ptype="java.io.File", num="2"),
     ],
 }
 PIPELINE = {"name": "Preprocess.Pipeline", "version": "2", "lsid": "urn:lsid:x:m:00300:2", "description": "",
@@ -113,6 +117,14 @@ def big_noisy_image():
     return img
 
 
+def sixteen_bit_scan():
+    """A 16-bit grayscale TIFF: left half 1000, right half 30000 (both over 255, so clipping would make
+    the whole image white)."""
+    img = Image.new("I;16", (64, 48), 1000)
+    img.paste(30000, (32, 0, 64, 48))
+    return img
+
+
 SMALL_PNG = image_bytes(Image.new("RGB", (120, 80), (10, 200, 30)), "PNG")
 BIG_IMAGE = big_noisy_image()
 FILES = {
@@ -120,7 +132,7 @@ FILES = {
     "101/big.txt": BIG, "101/sub dir/notes.txt": "in a folder\n", "101/data.zip": "PK\x03\x04",
     "101/plot.png": SMALL_PNG, "101/heatmap.png": image_bytes(BIG_IMAGE, "PNG"),
     "101/photo.jpg": image_bytes(BIG_IMAGE, "JPEG", quality=95),
-    "101/scan.tif": image_bytes(Image.new("I;16", (64, 48), 30000), "TIFF"),
+    "101/scan.tif": image_bytes(sixteen_bit_scan(), "TIFF"),
     "102/stderr.txt": "".join(f"err {i}\n" for i in range(1, 81)) + "Error: input.filename not found\n",
 }
 
@@ -169,16 +181,24 @@ class FakeGP:
         self.status_calls = 0
         self.finish_after = None
         self.admin = False
+        self.tokens = {TOKEN: "alice", TOKEN_BOB: "bob"}   # the tokens GenePattern accepts, and whose they are
+        self.status_delay = 0.0  # seconds status.json takes to answer
+
+    async def async_handler(self, request: httpx.Request) -> httpx.Response:
+        if self.status_delay and request.url.path.endswith("/status.json"):
+            await asyncio.sleep(self.status_delay)
+        return self.handler(request)
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         auth = request.headers.get("Authorization")
         self.seen.append((request.method, str(request.url), auth))
-        if auth != f"Bearer {TOKEN}":
+        me = self.tokens.get((auth or "")[len("Bearer "):]) if (auth or "").startswith("Bearer ") else None
+        if me is None:
             return httpx.Response(401, text="<html>401</html>", headers={"Content-Type": "text/html"})
         url = urlparse(str(request.url))
         path, q = unquote(url.path), parse_qs(url.query)
         if path == "/gp/rest/v1/config/user":
-            return httpx.Response(200, json={"result": "alice"})
+            return httpx.Response(200, json={"result": me})
         if path == "/gp/rest/v1/config/admin":
             return httpx.Response(200, json={"result": self.admin})
         if path == "/gp/rest/v1/tasks/all.json":
@@ -190,10 +210,10 @@ class FakeGP:
                     return httpx.Response(200, json=d)
             return httpx.Response(404, text="No task with task id: " + name)
         if path == "/gp/rest/v1/jobs":
-            if q.get("userId", ["alice"])[0] != "alice" and not self.admin:
+            if q.get("userId", [me])[0] != me and not self.admin:
                 return httpx.Response(500, text="Error in job search")   # GenePattern refuses it
             if not q.get("userId") and not self.admin:
-                q["userId"] = ["alice"]
+                q["userId"] = [me]
             items = sorted((j for j in JOBS.values()
                             if (not q.get("userId") or j["userId"] == q["userId"][0])
                             and (not q.get("module") or j["taskName"] == q["module"][0])
@@ -208,7 +228,7 @@ class FakeGP:
             j = JOBS.get(int(parts[5]))
             if j is None:
                 return httpx.Response(404, text="job not found")
-            if j["userId"] != "alice" and not self.admin:
+            if j["userId"] != me and not self.admin:
                 return httpx.Response(403, text="User does not have permission to view job")
             if path.endswith("/status.json"):
                 self.status_calls += 1
@@ -251,7 +271,8 @@ class ToolTests(unittest.TestCase):
 
     def call(self, name, args=None, settings=None, full=False):
         settings = settings or Settings(genepattern_url=GP, token=TOKEN)
-        client = GenePatternClient(settings, TokenAuth(settings), transport=httpx.MockTransport(self.fake.handler))
+        client = GenePatternClient(settings, TokenAuth(settings),
+                                   transport=httpx.MockTransport(self.fake.async_handler))
         server = create_server(settings, client=client)
 
         async def run():
@@ -320,6 +341,7 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(p["input.filename"]["file_formats"], ["gct", "res", "Dataset"])
         self.assertFalse(p["input.filename"]["multiple"])
         self.assertTrue(p["extra"]["multiple"])
+        self.assertTrue(p["pair"]["multiple"])         # numValues 2: a fixed count over one
         self.assertFalse(p["extra"]["required"])
         self.assertEqual(p["floor"]["type"], "integer")
         self.assertEqual(p["floor"]["default"], "20")
@@ -348,6 +370,15 @@ class ToolTests(unittest.TestCase):
         self.assertIn("PreprocessDataset\nFilters & thresholds.", r["documentation"])
         self.assertIn("- one\n- two", r["documentation"])
         self.assertTrue(all(u.startswith(GP + "/") for _, u, _ in self.fake.seen))
+
+    def test_documentation_cut_by_the_download_cap_says_so(self):
+        old = modules_module.DOC_MAX_BYTES
+        modules_module.DOC_MAX_BYTES = 60
+        try:
+            r = self.call("describe_module", {"name": "PreprocessDataset", "include_docs": True})
+        finally:
+            modules_module.DOC_MAX_BYTES = old
+        self.assertIn("only its start is here", " ".join(r["notes"]))
 
     def test_documentation_on_the_web_missing_or_pdf(self):
         # only a documentationUrl: REST's documentation field is empty, the doc servlet redirects to it
@@ -446,6 +477,13 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(r["status"], "finished")
         self.assertEqual(self.fake.status_calls, 3)
 
+    def test_wait_is_bounded_by_wait_seconds_even_when_status_is_slow(self):
+        self.fake.status_delay = 5
+        start = time.monotonic()
+        r = self.call("get_job", {"job_id": 103, "wait_seconds": 1})
+        self.assertLess(time.monotonic() - start, 3)
+        self.assertEqual(r["status"], "running")
+
     def test_wait_gives_up(self):
         r = self.call("get_job", {"job_id": 103, "wait_seconds": 1})
         self.assertEqual(r["status"], "running")
@@ -531,8 +569,18 @@ class ToolTests(unittest.TestCase):
     def test_tiff_is_sent_as_png(self):
         info, mime, data = self.image_result("scan.tif")
         self.assertEqual(mime, "image/png")
-        self.assertEqual(Image.open(io.BytesIO(data)).size, (64, 48))
+        img = Image.open(io.BytesIO(data))
+        self.assertEqual(img.size, (64, 48))
         self.assertFalse(info["image"]["downsampled"])
+        # 16-bit values 1000 and 30000 are stretched into 0-255, not both clipped to white
+        left, right = img.convert("L").getpixel((5, 5)), img.convert("L").getpixel((60, 5))
+        self.assertEqual((left, right), (0, 255))
+
+    def test_a_cut_ending_at_a_line_break_keeps_the_last_line(self):
+        self.assertEqual(jobs_module._lines(b"a\nb\n", complete=False), ["a", "b"])
+        self.assertEqual(jobs_module._lines(b"a\nb\r\n", complete=False), ["a", "b"])
+        self.assertEqual(jobs_module._lines(b"a\nbb", complete=False), ["a"])     # "bb" may go on
+        self.assertEqual(jobs_module._lines(b"a\nbb", complete=True), ["a", "bb"])
 
     def test_read_large_file_is_capped(self):
         old = jobs_module.READ_MAX_BYTES
@@ -546,6 +594,53 @@ class ToolTests(unittest.TestCase):
             self.assertIn("past the first", r["notes"][0])
         finally:
             jobs_module.READ_MAX_BYTES = old
+
+    # ---- a new login as another account, picked up after a 401
+
+    def test_switching_accounts_searches_the_new_accounts_jobs(self):
+        keychain = [TOKEN]
+        settings = Settings(genepattern_url=GP, keychain_name="genepattern-x", keychain_account="me")
+        auth = TokenAuth(settings, read_token=lambda service, account: keychain[0])
+        client = GenePatternClient(settings, auth, transport=httpx.MockTransport(self.fake.async_handler))
+        server = create_server(settings, client=client)
+
+        async def run():
+            async with create_connected_server_and_client_session(server._mcp_server) as session:
+                first = await session.call_tool("list_jobs", {"limit": 2})
+                del self.fake.tokens[TOKEN]     # alice's token expires...
+                keychain[0] = TOKEN_BOB         # ...and `genepattern-mcp login` signs in as bob
+                second = await session.call_tool("list_jobs", {})
+                return first.structuredContent, second.structuredContent
+        first, second = asyncio.run(run())
+        self.assertEqual({j["owner"] for j in first["jobs"]}, {"alice"})
+        self.assertEqual([(j["job_id"], j["owner"]) for j in second["jobs"]], [(201, "bob"), (200, "bob")])
+        last = [(parse_qs(urlparse(u).query), a) for _, u, a in self.fake.seen if urlparse(u).path == "/gp/rest/v1/jobs"][-1]
+        self.assertEqual((last[0]["userId"], last[1]), (["bob"], f"Bearer {TOKEN_BOB}"))
+
+    def test_nothing_is_cached_for_the_wrong_account(self):
+        settings = Settings(genepattern_url=GP, keychain_name="genepattern-x", keychain_account="me")
+        keychain = [TOKEN]
+        auth = TokenAuth(settings, read_token=lambda service, account: keychain[0])
+        client = GenePatternClient(settings, auth, transport=httpx.MockTransport(self.fake.async_handler))
+        fetched = []
+
+        async def fetch():
+            fetched.append(keychain[0])
+            if len(fetched) == 1:          # a new login lands while alice's value is being fetched
+                keychain[0] = TOKEN_BOB
+                await auth.refresh()
+                return "alice's value"
+            return "bob's value"
+
+        async def run():
+            try:
+                first = await client._cached("k", fetch)
+                again = await client._cached("k", fetch)
+                return first, again
+            finally:
+                await client.aclose()
+        self.assertEqual(asyncio.run(run()), ("bob's value", "bob's value"))
+        self.assertEqual(fetched, [TOKEN, TOKEN_BOB])   # fetched again for bob, then cached for bob
 
     def test_read_only_mode_keeps_these_tools(self):
         server = create_server(Settings(genepattern_url=GP, token=TOKEN, read_only=True))
