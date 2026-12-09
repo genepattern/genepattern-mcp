@@ -19,6 +19,9 @@ SKILL = os.path.join(ROOT, "skills", "genepattern")
 
 # job options the skill names: GenePattern's own names, not part of the tools' schemas
 NOT_FIELDS = {"job.memory", "job.cpuCount", "job.queue", "job.walltime"}
+# lowercase words in backticks that are neither tools nor fields: GCT's "na" description, and the
+# job:<id>/<file> notation for an earlier job's output
+LITERALS = {"na", "job"}
 
 
 def frontmatter(text):
@@ -88,8 +91,8 @@ class SkillTests(unittest.TestCase):
             with open(os.path.join(refs, name), encoding="utf-8") as f:
                 texts.append(f.read())
         for text in texts:
-            for word in re.findall(r"`([a-z]+(?:_[a-z]+)+)(?=[`:])", text):
-                self.assertTrue(word in self.tools or word in self.fields or word in NOT_FIELDS,
+            for word in re.findall(r"`([a-z]+(?:_[a-z]+)*)(?=[`:])", text):
+                self.assertTrue(word in self.tools or word in self.fields or word in LITERALS,
                                 f"`{word}` is neither a tool, an argument nor a result field")
             for word in re.findall(r"`(job\.[A-Za-z]+)`", text):
                 self.assertIn(word, NOT_FIELDS, f"unknown job option {word}")

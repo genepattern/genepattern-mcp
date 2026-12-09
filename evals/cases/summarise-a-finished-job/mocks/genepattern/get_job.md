@@ -44,25 +44,7 @@
   }
  ],
  "total_outputs": 4,
- "previews": [
-  {
-   "file": "all_aml.preprocessed.gct",
-   "lines": [
-    "#1.2",
-    "4387\t38",
-    "Name\tDescription\tALL_19769_B-cell\tALL_23953_B-cell\tALL_28373_B-cell\t...",
-    "GENE0_at\tna\t8.10\t7.40\t9.00\t...",
-    "GENE1_at\tna\t8.20\t7.54\t8.89\t...",
-    "GENE2_at\tna\t8.30\t7.69\t8.78\t...",
-    "GENE3_at\tna\t8.40\t7.83\t8.67\t...",
-    "GENE4_at\tna\t8.50\t7.97\t8.56\t...",
-    "GENE5_at\tna\t8.60\t8.11\t8.44\t...",
-    "GENE6_at\tna\t8.70\t8.26\t8.33\t..."
-   ],
-   "more": true,
-   "table": "4387 rows, 38 columns"
-  }
- ],
+ "previews": [],
  "stderr_tail": null,
  "children": [],
  "total_children": 0,
