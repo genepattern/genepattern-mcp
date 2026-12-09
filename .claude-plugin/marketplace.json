@@ -1,0 +1,13 @@
+{
+  "name": "genepattern",
+  "owner": { "name": "GenePattern", "url": "https://www.genepattern.org" },
+  "description": "GenePattern plugins for Claude Code",
+  "plugins": [
+    {
+      "name": "genepattern",
+      "source": "./",
+      "description": "The GenePattern skill: how to find, run and follow GenePattern analyses with the genepattern MCP tools.",
+      "version": "2.0.0-dev"
+    }
+  ]
+}

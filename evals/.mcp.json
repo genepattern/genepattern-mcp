@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "genepattern": { "command": "genepattern-mcp", "args": ["serve"] }
+  }
+}

@@ -41,6 +41,22 @@ API. Read this first, then `README.md` (what users see). Planning notes, such as
   working for one release; it refuses HTTP transports, `--install-module` and other auth handlers.
 - Only stdio in 2.0; an HTTP transport comes back with Okta-based auth later.
 
+## The skill (`skills/genepattern/`)
+
+- `SKILL.md` teaches the assistant the workflow (whoami, find, describe, agree the inputs with the user
+  and check_only, run, follow, explain results and failures); `references/` holds detail it reads when
+  needed (file formats, module families, pipelines and batches). Tool descriptions and the server's
+  `instructions` carry the essentials for clients without the skill; the skill adds depth.
+- `tests/test_skill.py` keeps it in step with the tools: it must mention every tool, and every tool,
+  argument or result field it names in backticks must exist. Update the skill with any tool change.
+- Keep it general: lab-specific facts go in the lab's own skill in `genepattern_sbp_pines`.
+- Packaging: the repo root is also a Claude Code plugin (`.claude-plugin/plugin.json`) and its own
+  marketplace (`.claude-plugin/marketplace.json`, source `./`); keep their versions equal. Claude Desktop
+  users upload a ZIP with the skill folder at its top (`cd skills && zip -r ../genepattern-skill.zip
+  genepattern`), attached to each release. `claude plugin validate .` checks the manifests.
+- Evals: `evals/` runs cases with and without the skill against mocked tools (`evals/README.md`); they
+  cost Claude usage, so they aren't part of the unit tests. Run them after changing the skill.
+
 ## Working rules
 
 - Don't commit or push unless the person you're working for says to; prepare the change, run the

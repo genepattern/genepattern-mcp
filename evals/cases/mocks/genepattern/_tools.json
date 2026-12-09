@@ -1,0 +1,1642 @@
+{
+ "tools": [
+  {
+   "name": "whoami",
+   "description": "Who the GenePattern tools act as (user ID, admin or not), the server and its version, this\n        user's running jobs and job limit, disk use and quota, and the server's current notice to users.\n        Call this first.",
+   "inputSchema": {
+    "properties": {},
+    "title": "whoamiArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "properties": {
+     "user": {
+      "description": "GenePattern user ID the tools act as",
+      "title": "User",
+      "type": "string"
+     },
+     "admin": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "whether that account is a GenePattern admin",
+      "title": "Admin"
+     },
+     "server": {
+      "description": "GenePattern server URL",
+      "title": "Server",
+      "type": "string"
+     },
+     "genepattern_version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Genepattern Version"
+     },
+     "running_jobs": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "this user's jobs now queued or running",
+      "title": "Running Jobs"
+     },
+     "max_simultaneous_jobs": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "how many of this user's jobs may run at once",
+      "title": "Max Simultaneous Jobs"
+     },
+     "disk_used": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "disk space used by this user's files and jobs",
+      "title": "Disk Used"
+     },
+     "disk_quota": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "this user's disk quota, if there is one",
+      "title": "Disk Quota"
+     },
+     "above_quota": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Above Quota"
+     },
+     "system_message": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "the server's current notice to users, if any",
+      "title": "System Message"
+     },
+     "notes": {
+      "description": "anything that couldn't be read",
+      "items": {
+       "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+     }
+    },
+    "required": [
+     "user",
+     "server"
+    ],
+    "title": "WhoAmI",
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "find_modules",
+   "description": "Search the GenePattern modules and pipelines this user can run, by name, description,\n        category, suite and tag. Every word in the query must match somewhere; name matches rank first.\n        Leave the query empty and give a category to list that category. Returns name, version, a\n        one-line description and categories; call describe_module for a module's parameters.",
+   "inputSchema": {
+    "properties": {
+     "query": {
+      "default": "",
+      "title": "Query",
+      "type": "string"
+     },
+     "category": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Category"
+     },
+     "limit": {
+      "default": 20,
+      "title": "Limit",
+      "type": "integer"
+     }
+    },
+    "title": "find_modulesArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "$defs": {
+     "ModuleSummary": {
+      "properties": {
+       "name": {
+        "title": "Name",
+        "type": "string"
+       },
+       "version": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Version"
+       },
+       "description": {
+        "default": "",
+        "title": "Description",
+        "type": "string"
+       },
+       "categories": {
+        "items": {
+         "type": "string"
+        },
+        "title": "Categories",
+        "type": "array"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "title": "ModuleSummary",
+      "type": "object"
+     }
+    },
+    "properties": {
+     "modules": {
+      "items": {
+       "$ref": "#/$defs/ModuleSummary"
+      },
+      "title": "Modules",
+      "type": "array"
+     },
+     "total_matches": {
+      "description": "how many modules matched; only the first `limit` are listed",
+      "title": "Total Matches",
+      "type": "integer"
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Note"
+     }
+    },
+    "required": [
+     "modules",
+     "total_matches"
+    ],
+    "title": "FoundModules",
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "describe_module",
+   "description": "How to run a GenePattern module or pipeline: each parameter's type, whether it's required, its\n        default, accepted file formats and allowed values (choices_fixed says whether other values work),\n        whether a license must first be accepted in the web UI, and, for pipelines, the steps. `name` is\n        the module name (as find_modules gives it) or its LSID. With include_docs, also the module's\n        documentation as text, which can be long; ask for it only when the parameters aren't enough.",
+   "inputSchema": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "include_docs": {
+      "default": false,
+      "title": "Include Docs",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "describe_moduleArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "$defs": {
+     "Choice": {
+      "properties": {
+       "value": {
+        "title": "Value",
+        "type": "string"
+       },
+       "label": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "what the web UI shows, when it differs from the value",
+        "title": "Label"
+       }
+      },
+      "required": [
+       "value"
+      ],
+      "title": "Choice",
+      "type": "object"
+     },
+     "Parameter": {
+      "properties": {
+       "name": {
+        "title": "Name",
+        "type": "string"
+       },
+       "description": {
+        "default": "",
+        "title": "Description",
+        "type": "string"
+       },
+       "required": {
+        "title": "Required",
+        "type": "boolean"
+       },
+       "default": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Default"
+       },
+       "type": {
+        "description": "file, text, integer, number or password",
+        "title": "Type",
+        "type": "string"
+       },
+       "file_formats": {
+        "description": "accepted file formats (extensions)",
+        "items": {
+         "type": "string"
+        },
+        "title": "File Formats",
+        "type": "array"
+       },
+       "multiple": {
+        "default": false,
+        "description": "whether it takes more than one value",
+        "title": "Multiple",
+        "type": "boolean"
+       },
+       "choices": {
+        "anyOf": [
+         {
+          "items": {
+           "$ref": "#/$defs/Choice"
+          },
+          "type": "array"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "the allowed values, if it has a list",
+        "title": "Choices"
+       },
+       "choices_fixed": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "true: only these values are allowed; false: they're suggestions, other values work",
+        "title": "Choices Fixed"
+       },
+       "more_choices": {
+        "default": 0,
+        "description": "choices not listed here, to keep the answer short",
+        "title": "More Choices",
+        "type": "integer"
+       }
+      },
+      "required": [
+       "name",
+       "required",
+       "type"
+      ],
+      "title": "Parameter",
+      "type": "object"
+     },
+     "PipelineStep": {
+      "properties": {
+       "module": {
+        "title": "Module",
+        "type": "string"
+       },
+       "version": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Version"
+       },
+       "installed": {
+        "default": true,
+        "title": "Installed",
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "module"
+      ],
+      "title": "PipelineStep",
+      "type": "object"
+     }
+    },
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Version"
+     },
+     "lsid": {
+      "title": "Lsid",
+      "type": "string"
+     },
+     "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+     },
+     "type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "the module's task type, e.g. Preprocess & Utilities, pipeline",
+      "title": "Type"
+     },
+     "categories": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Categories",
+      "type": "array"
+     },
+     "output_formats": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Output Formats",
+      "type": "array"
+     },
+     "parameters": {
+      "items": {
+       "$ref": "#/$defs/Parameter"
+      },
+      "title": "Parameters",
+      "type": "array"
+     },
+     "job_options": {
+      "description": "the server's job options (e.g. job.memory, job.cpuCount, job.queue); run_module accepts them like parameters; leave them out for the server's defaults",
+      "items": {
+       "$ref": "#/$defs/Parameter"
+      },
+      "title": "Job Options",
+      "type": "array"
+     },
+     "pipeline_steps": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/$defs/PipelineStep"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Pipeline Steps"
+     },
+     "license_required": {
+      "default": false,
+      "description": "the user must accept the module's license in the GenePattern web UI before running it",
+      "title": "License Required",
+      "type": "boolean"
+     },
+     "web_link": {
+      "description": "the module's page in the GenePattern web UI",
+      "title": "Web Link",
+      "type": "string"
+     },
+     "documentation_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Documentation Url"
+     },
+     "documentation": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "the documentation as text (include_docs), trimmed",
+      "title": "Documentation"
+     },
+     "notes": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+     }
+    },
+    "required": [
+     "name",
+     "lsid",
+     "parameters",
+     "web_link"
+    ],
+    "title": "ModuleDescription",
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "list_jobs",
+   "description": "GenePattern jobs, newest first: job ID, module, owner, status (pending, running, finished,\n        failed), submitted and completed times, tags and number of outputs. By default the signed-in\n        user's own jobs. Filter by module name, tag, or status (\"active\" means pending or running). Use\n        page for older jobs. Admins only: user lists another user's jobs (their GenePattern user ID), and\n        user \"*\" lists every user's jobs; leave it out for your own.",
+   "inputSchema": {
+    "properties": {
+     "status": {
+      "default": "any",
+      "enum": [
+       "any",
+       "active",
+       "finished",
+       "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+     },
+     "module": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Module"
+     },
+     "tag": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Tag"
+     },
+     "user": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "User"
+     },
+     "limit": {
+      "default": 20,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "page": {
+      "default": 1,
+      "title": "Page",
+      "type": "integer"
+     }
+    },
+    "title": "list_jobsArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "$defs": {
+     "JobSummary": {
+      "properties": {
+       "job_id": {
+        "title": "Job Id",
+        "type": "integer"
+       },
+       "module": {
+        "title": "Module",
+        "type": "string"
+       },
+       "owner": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "the GenePattern user the job belongs to",
+        "title": "Owner"
+       },
+       "status": {
+        "enum": [
+         "pending",
+         "running",
+         "finished",
+         "failed",
+         "unknown"
+        ],
+        "title": "Status",
+        "type": "string"
+       },
+       "submitted": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Submitted"
+       },
+       "completed": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Completed"
+       },
+       "tags": {
+        "items": {
+         "type": "string"
+        },
+        "title": "Tags",
+        "type": "array"
+       },
+       "outputs": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "number of output files",
+        "title": "Outputs"
+       }
+      },
+      "required": [
+       "job_id",
+       "module",
+       "status"
+      ],
+      "title": "JobSummary",
+      "type": "object"
+     }
+    },
+    "properties": {
+     "jobs": {
+      "items": {
+       "$ref": "#/$defs/JobSummary"
+      },
+      "title": "Jobs",
+      "type": "array"
+     },
+     "page": {
+      "title": "Page",
+      "type": "integer"
+     },
+     "total_jobs": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "all of this user's jobs that match (without a status filter)",
+      "title": "Total Jobs"
+     },
+     "more": {
+      "description": "whether there are more matching jobs on later pages",
+      "title": "More",
+      "type": "boolean"
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Note"
+     }
+    },
+    "required": [
+     "jobs",
+     "page",
+     "more"
+    ],
+    "title": "JobList",
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "get_job",
+   "description": "A GenePattern job's status and, once it has finished, its results: the parameter values used,\n        each output file (name, size, kind, link), the first lines of small text outputs (preview), and\n        for a failed job the end of stderr.txt. For pipelines and batch jobs, the child jobs. With\n        wait_seconds (at most 50), waits for the job to finish first; for long jobs, report the job ID\n        and check back later instead of waiting repeatedly.",
+   "inputSchema": {
+    "properties": {
+     "job_id": {
+      "title": "Job Id",
+      "type": "integer"
+     },
+     "wait_seconds": {
+      "default": 0,
+      "title": "Wait Seconds",
+      "type": "integer"
+     },
+     "preview": {
+      "default": true,
+      "title": "Preview",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "job_id"
+    ],
+    "title": "get_jobArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "$defs": {
+     "JobSummary": {
+      "properties": {
+       "job_id": {
+        "title": "Job Id",
+        "type": "integer"
+       },
+       "module": {
+        "title": "Module",
+        "type": "string"
+       },
+       "owner": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "the GenePattern user the job belongs to",
+        "title": "Owner"
+       },
+       "status": {
+        "enum": [
+         "pending",
+         "running",
+         "finished",
+         "failed",
+         "unknown"
+        ],
+        "title": "Status",
+        "type": "string"
+       },
+       "submitted": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Submitted"
+       },
+       "completed": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Completed"
+       },
+       "tags": {
+        "items": {
+         "type": "string"
+        },
+        "title": "Tags",
+        "type": "array"
+       },
+       "outputs": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "number of output files",
+        "title": "Outputs"
+       }
+      },
+      "required": [
+       "job_id",
+       "module",
+       "status"
+      ],
+      "title": "JobSummary",
+      "type": "object"
+     },
+     "OutputFile": {
+      "properties": {
+       "name": {
+        "description": "the file's name in the job (pass it to read_job_output)",
+        "title": "Name",
+        "type": "string"
+       },
+       "size": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "bytes",
+        "title": "Size"
+       },
+       "kind": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "GenePattern's file kind, usually the format, e.g. gct, txt",
+        "title": "Kind"
+       },
+       "url": {
+        "description": "link to the file (opens for a signed-in user)",
+        "title": "Url",
+        "type": "string"
+       }
+      },
+      "required": [
+       "name",
+       "url"
+      ],
+      "title": "OutputFile",
+      "type": "object"
+     },
+     "Preview": {
+      "properties": {
+       "file": {
+        "title": "File",
+        "type": "string"
+       },
+       "lines": {
+        "items": {
+         "type": "string"
+        },
+        "title": "Lines",
+        "type": "array"
+       },
+       "more": {
+        "description": "the file has more lines; read_job_output reads them",
+        "title": "More",
+        "type": "boolean"
+       },
+       "table": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "for GCT files, the number of rows and columns",
+        "title": "Table"
+       }
+      },
+      "required": [
+       "file",
+       "lines",
+       "more"
+      ],
+      "title": "Preview",
+      "type": "object"
+     }
+    },
+    "properties": {
+     "job_id": {
+      "title": "Job Id",
+      "type": "integer"
+     },
+     "module": {
+      "title": "Module",
+      "type": "string"
+     },
+     "owner": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "the GenePattern user the job belongs to",
+      "title": "Owner"
+     },
+     "module_version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Module Version"
+     },
+     "status": {
+      "enum": [
+       "pending",
+       "running",
+       "finished",
+       "failed",
+       "unknown"
+      ],
+      "title": "Status",
+      "type": "string"
+     },
+     "status_message": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Status Message"
+     },
+     "submitted": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Submitted"
+     },
+     "completed": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Completed"
+     },
+     "cpu_time": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Cpu Time"
+     },
+     "max_memory": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Max Memory"
+     },
+     "inputs": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        }
+       ]
+      },
+      "description": "parameter values used",
+      "title": "Inputs",
+      "type": "object"
+     },
+     "outputs": {
+      "description": "result files, including stdout.txt and stderr.txt",
+      "items": {
+       "$ref": "#/$defs/OutputFile"
+      },
+      "title": "Outputs",
+      "type": "array"
+     },
+     "total_outputs": {
+      "default": 0,
+      "description": "all of the job's files; more than listed when the list was cut",
+      "title": "Total Outputs",
+      "type": "integer"
+     },
+     "previews": {
+      "description": "the first lines of small text outputs",
+      "items": {
+       "$ref": "#/$defs/Preview"
+      },
+      "title": "Previews",
+      "type": "array"
+     },
+     "stderr_tail": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "for a failed job, the end of stderr.txt",
+      "title": "Stderr Tail"
+     },
+     "children": {
+      "description": "the steps of a pipeline or batch job",
+      "items": {
+       "$ref": "#/$defs/JobSummary"
+      },
+      "title": "Children",
+      "type": "array"
+     },
+     "total_children": {
+      "default": 0,
+      "description": "all child jobs; more than listed when the list was cut",
+      "title": "Total Children",
+      "type": "integer"
+     },
+     "web_link": {
+      "description": "the job's page in the GenePattern web UI",
+      "title": "Web Link",
+      "type": "string"
+     },
+     "notes": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+     }
+    },
+    "required": [
+     "job_id",
+     "module",
+     "status",
+     "web_link"
+    ],
+    "title": "JobDetail",
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "read_job_output",
+   "description": "Read lines of a text result file of a GenePattern job (or its stdout.txt, stderr.txt or\n        gp_execution_log.txt), starting at start_line (the first line is 1), at most max_lines (up to 1000).\n        Says where to continue if there's more. Reads only the first 4 MB of a text file. An image (PNG,\n        JPEG, GIF, WebP, TIFF, BMP) is returned as an image you can look at, scaled down as a whole if\n        it's over about 1 MB. Other binary files (PDF, ZIP, BAM, ...) aren't read: it returns the link.",
+   "inputSchema": {
+    "properties": {
+     "job_id": {
+      "title": "Job Id",
+      "type": "integer"
+     },
+     "file": {
+      "title": "File",
+      "type": "string"
+     },
+     "start_line": {
+      "default": 1,
+      "title": "Start Line",
+      "type": "integer"
+     },
+     "max_lines": {
+      "default": 200,
+      "title": "Max Lines",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "job_id",
+     "file"
+    ],
+    "title": "read_job_outputArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "$defs": {
+     "ImageInfo": {
+      "properties": {
+       "format": {
+        "description": "MIME type of the image returned with this result",
+        "title": "Format",
+        "type": "string"
+       },
+       "width": {
+        "title": "Width",
+        "type": "integer"
+       },
+       "height": {
+        "title": "Height",
+        "type": "integer"
+       },
+       "original_width": {
+        "title": "Original Width",
+        "type": "integer"
+       },
+       "original_height": {
+        "title": "Original Height",
+        "type": "integer"
+       },
+       "bytes": {
+        "description": "size of the image returned",
+        "title": "Bytes",
+        "type": "integer"
+       },
+       "downsampled": {
+        "description": "the whole image was scaled down to fit in about 1 MB",
+        "title": "Downsampled",
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "format",
+       "width",
+       "height",
+       "original_width",
+       "original_height",
+       "bytes",
+       "downsampled"
+      ],
+      "title": "ImageInfo",
+      "type": "object"
+     }
+    },
+    "properties": {
+     "job_id": {
+      "title": "Job Id",
+      "type": "integer"
+     },
+     "file": {
+      "title": "File",
+      "type": "string"
+     },
+     "size": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "bytes",
+      "title": "Size"
+     },
+     "url": {
+      "title": "Url",
+      "type": "string"
+     },
+     "start_line": {
+      "title": "Start Line",
+      "type": "integer"
+     },
+     "lines": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Lines",
+      "type": "array"
+     },
+     "next_start_line": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "where to continue reading, if there's more",
+      "title": "Next Start Line"
+     },
+     "total_lines": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "lines in the file, when the whole file was read",
+      "title": "Total Lines"
+     },
+     "table": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Table"
+     },
+     "image": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/ImageInfo"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "set when the file is an image, returned as image content"
+     },
+     "notes": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+     }
+    },
+    "required": [
+     "job_id",
+     "file",
+     "url",
+     "start_line"
+    ],
+    "title": "FileWindow",
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "run_module",
+   "description": "Start a GenePattern module or pipeline as a job for the signed-in user. Call describe_module\n        first, show the user the inputs you plan to use, and run only once they agree (check_only checks\n        everything and shows what would be sent without starting anything).\n\n        inputs maps parameter names to a value or a list of values; leave a parameter out to use its\n        default. File inputs can be a URL, an earlier job's output as job:<job id>/<file name> (e.g.\n        job:123/all_aml.preprocessed.gct), or a path in the user's Files tab (e.g. data/all_aml.gct).\n        Job options such as job.memory go in inputs too. Refuses unknown parameters, missing required\n        values, values outside a fixed list, and files on this server that don't exist; anything else it\n        isn't sure of is a warning. Returns the job ID and its web link; with wait_seconds (at most 50) it\n        waits for the job first. Use get_job to follow the job.",
+   "inputSchema": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "inputs": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "boolean"
+        },
+        {
+         "items": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "integer"
+           },
+           {
+            "type": "number"
+           },
+           {
+            "type": "boolean"
+           }
+          ]
+         },
+         "type": "array"
+        }
+       ]
+      },
+      "title": "Inputs",
+      "type": "object"
+     },
+     "tags": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Tags"
+     },
+     "check_only": {
+      "default": false,
+      "title": "Check Only",
+      "type": "boolean"
+     },
+     "wait_seconds": {
+      "default": 0,
+      "title": "Wait Seconds",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "name",
+     "inputs"
+    ],
+    "title": "run_moduleArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "properties": {
+     "submitted": {
+      "description": "false when check_only was set: nothing was started",
+      "title": "Submitted",
+      "type": "boolean"
+     },
+     "job_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Job Id"
+     },
+     "module": {
+      "title": "Module",
+      "type": "string"
+     },
+     "module_version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Module Version"
+     },
+     "inputs": {
+      "additionalProperties": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "description": "the values sent, after turning file references into URLs",
+      "title": "Inputs",
+      "type": "object"
+     },
+     "defaults": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "parameters left out, which GenePattern sets to these defaults",
+      "title": "Defaults",
+      "type": "object"
+     },
+     "tags": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+     },
+     "warnings": {
+      "description": "things that may be wrong but didn't stop the job; tell the user",
+      "items": {
+       "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "enum": [
+         "pending",
+         "running",
+         "finished",
+         "failed",
+         "unknown"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "the job's status, after waiting if wait_seconds was set",
+      "title": "Status"
+     },
+     "web_link": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "the job's page (or, with check_only, the module's page)",
+      "title": "Web Link"
+     }
+    },
+    "required": [
+     "submitted",
+     "module",
+     "inputs"
+    ],
+    "title": "RunResult",
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "cancel_job",
+   "description": "Stop one of the signed-in user's GenePattern jobs that is pending or running. Its results so far\n        are kept. Ask the user before cancelling. A job that has already finished is left as it is.",
+   "inputSchema": {
+    "properties": {
+     "job_id": {
+      "title": "Job Id",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "job_id"
+    ],
+    "title": "cancel_jobArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "properties": {
+     "job_id": {
+      "title": "Job Id",
+      "type": "integer"
+     },
+     "cancelled": {
+      "title": "Cancelled",
+      "type": "boolean"
+     },
+     "status": {
+      "description": "the job's status before cancelling",
+      "enum": [
+       "pending",
+       "running",
+       "finished",
+       "failed",
+       "unknown"
+      ],
+      "title": "Status",
+      "type": "string"
+     },
+     "message": {
+      "title": "Message",
+      "type": "string"
+     }
+    },
+    "required": [
+     "job_id",
+     "cancelled",
+     "status",
+     "message"
+    ],
+    "title": "CancelResult",
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false
+   }
+  }
+ ]
+}

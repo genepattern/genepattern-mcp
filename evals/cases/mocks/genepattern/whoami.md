@@ -1,0 +1,1 @@
+{"user": "alice", "admin": false, "server": "https://gp.example.org/gp", "version": "3.9.12", "running_jobs": 1, "max_simultaneous_jobs": 20, "disk_used": "2.1 GB", "disk_quota": null, "system_message": null, "notes": []}

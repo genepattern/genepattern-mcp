@@ -246,6 +246,21 @@ Add via **Cursor Settings → MCP Servers**:
 - **HTTP/SSE:** connect to `http://HOST:PORT` using the appropriate transport
 - **Multi-user HTTP:** set `AUTH_HANDLER=genepattern_mcp._shared.HeaderAuthHandler` and pass `Authorization: Bearer <token>` per request
 
+### The GenePattern skill
+
+The skill in [`skills/genepattern`](skills/genepattern/SKILL.md) teaches the assistant to use the tools
+well: find the right module, agree the inputs with you before starting a job, follow long jobs without
+waiting on them, and explain results and failures (with notes on GenePattern's file formats). The MCP
+server works without it; the skill adds depth. Add it alongside the MCP server:
+
+- **Claude Code:** install it as a plugin from this repository:
+  ```
+  /plugin install genepattern --marketplace genepattern/genepattern-mcp
+  ```
+  or copy `skills/genepattern` into `~/.claude/skills/`.
+- **Claude Desktop:** download `genepattern-skill.zip` from the release (or make it with
+  `cd skills && zip -r ../genepattern-skill.zip genepattern`) and upload it under Customize → Skills.
+
 ---
 
 ## Configuration Reference
