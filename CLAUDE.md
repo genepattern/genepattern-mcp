@@ -22,7 +22,12 @@ API. Read this first, then `README.md` (what users see). Planning notes, such as
 - `app.py`: `create_server(settings, auth=None, client=None)` builds the FastMCP server; `TOOL_KINDS`
   and `ToolRegistry` (annotations per kind; `--read-only` keeps only read tools).
 - `tools/`: one module per area, each with `register(registry, gp)`; tools return Pydantic models
-  (structured output) and reach GenePattern only through the client.
+  (structured output) and reach GenePattern only through the client. `account.py` (`whoami`),
+  `modules.py` (`find_modules`, `describe_module`), `jobs.py` (`list_jobs`, `get_job`,
+  `read_job_output`). Results are capped (list sizes, preview and window lengths, bytes read) and
+  say when they were cut; binary files are never read, except images: `read_job_output` returns a
+  PNG, JPEG, GIF or WebP as MCP image content (with the JSON), and one over 1 MB, or a TIFF or BMP,
+  is re-encoded with Pillow and scaled down as a whole until it fits (never cropped).
 - `client.py`: `GenePatternClient`, the only code that calls the REST API (async `httpx`, timeouts,
   `--ca-bundle`), with typed methods and `GenePatternError` messages that say what to do.
 - `auth.py`: `AuthHandler` and `TokenAuth` (GENEPATTERN_KEY, else the keychain entry; re-read after a
@@ -42,6 +47,8 @@ API. Read this first, then `README.md` (what users see). Planning notes, such as
 - Tests need no GenePattern server: `python -m unittest discover -s tests -v`. They start the real
   server over stdio against a small fake GenePattern (`tests/test_server.py`, which mimics b444's
   responses, including Tomcat HTML error pages), and the keychain stand-ins are in `tests/fakes.py`.
+  `tests/test_tools.py` runs the tools in-process through an MCP client session against an
+  `httpx.MockTransport` fake whose JSON follows b444's module and job responses.
   Add tests with every change, and keep the existing ones passing. Install the package with
   `pip install -e .` to get the `genepattern-mcp` command.
 - Never log or print tokens, passwords, request bodies or tool results. Logs go to stderr only (in
@@ -51,7 +58,9 @@ API. Read this first, then `README.md` (what users see). Planning notes, such as
 - Every tool is registered with `registry.add(kind, fn)` (`read`, `read_web`, `write` or
   `destructive`); the kind sets the MCP annotations, and `--read-only` registers only `read` and
   `read_web` tools. The tests check each tool's annotations: update them when adding tools.
-- Tools never take a `user` argument; the server acts as the user the token belongs to.
+- Tools never take a `user` argument that changes who they act as; the server acts as the user the
+  token belongs to. The one exception is `list_jobs(user=...)`, an admin-only filter (another user's
+  ID, or `*` for everyone) that GenePattern itself allows admins; the tool checks admin status first.
 - Tokens: never store one in a file the user didn't ask for; the browser login stores it in the
   system keychain. Never put a real token in tests or docs.
 
@@ -69,6 +78,24 @@ API. Read this first, then `README.md` (what users see). Planning notes, such as
   `/rest/v1/disk` answers numProcessingJobs, maxSimultaneousJobs, diskUsageTotal {displayValue,
   numBytes}, diskQuota (null without a quota) and aboveQuota; `/rest/v1/config/system-message` needs
   `Accept: text/html` (406 otherwise). Errors such as 401 come back as Tomcat HTML pages, not JSON.
+- Modules: `GET /rest/v1/tasks/all.json` lists the latest version of each module the user can run
+  (`all_modules`: lsid, name, version, description, documentation, categories, suites, tags);
+  `GET /rest/v1/tasks/{name or lsid}` gives `params` as `[{name: {attributes, description,
+  choiceInfo?}}]` (attributes: optional "on" or "", default_value, type such as java.lang.Integer,
+  TYPE FILE or TEXT, fileFormat `a;b`, numValues such as `0+`); `choiceInfo.choiceAllowCustomValue`
+  says whether other values work; `eulaInfo.pendingEulas` non-empty means a license must be accepted;
+  `children` lists a pipeline's steps. The REST `documentation` field (`/gp/getTaskDoc.jsp?name=<lsid>`,
+  which redirects to `/gp/module/doc/<lsid>`) is empty unless a doc file is installed with the module,
+  even when the manifest has a `documentationUrl`; so `describe_module` asks `/gp/module/doc/<lsid>`
+  itself, which serves the doc file, redirects to the `documentationUrl`, or redirects to
+  `/gp/getTaskDocError.jsp` when there is none.
+- Jobs: `GET /rest/v1/jobs` (search) returns every user's jobs to an admin unless `userId` is given,
+  so the client always sends a user ID unless an admin asked for everyone's jobs; a non-admin may
+  only search their own. Admins can read any user's job. Job IDs start at 0 on a new server. A job's
+  `status` has isPending, isFinished and hasError; `outputFiles` and `logFiles` have path, fileLength,
+  kind and a link whose host is whatever GenePattern thinks it is, so file URLs are built from the
+  configured server instead; `inputParams` also lists each output file as `{name: "<job>/<name>"}`.
+  Another user's job answers 403.
 - Servers older than b442 read the token request's parameters only from the query string;
   `get-token.py` falls back to that.
 - Lab-specific material (the SBP server, its Slurm cluster, setup guides, lab skill references)

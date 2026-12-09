@@ -210,12 +210,16 @@ class ServerTests(unittest.TestCase):
 
     def test_tools_and_annotations(self):
         tools, _, _ = self.session(*self.gp_args())
-        self.assertEqual(set(tools), {"whoami"})
+        self.assertEqual(set(tools), {"whoami", "find_modules", "describe_module", "list_jobs", "get_job",
+                                      "read_job_output"})
         for name, tool in tools.items():
             self.assertIsNotNone(tool.annotations, name)
             self.assertIsNotNone(tool.annotations.readOnlyHint, name)
             self.assertIsNotNone(tool.outputSchema, name)   # structured results
-        self.assertTrue(tools["whoami"].annotations.readOnlyHint)
+        for name in tools:   # M4's tools only read
+            self.assertTrue(tools[name].annotations.readOnlyHint, name)
+            self.assertFalse(tools[name].annotations.openWorldHint, name)
+        self.assertNotIn("ctx", tools["get_job"].inputSchema["properties"])
         self.assertIn("whoami", self.init.instructions)
 
     def test_every_tool_has_a_kind_and_read_only_filters(self):

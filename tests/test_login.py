@@ -25,7 +25,6 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import requests
 
-from genepattern_mcp import keychain
 from genepattern_mcp import login as gplogin
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

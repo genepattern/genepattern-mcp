@@ -9,7 +9,9 @@ import html
 import logging
 import re
 import ssl
-from typing import Any, Optional
+import time
+from typing import Any, Awaitable, Callable, Dict, List, NamedTuple, Optional
+from urllib.parse import quote
 
 import httpx
 
@@ -38,6 +40,17 @@ def html_to_text(text: str, limit: int = 1000) -> str:
     return text if len(text) <= limit else text[:limit].rstrip() + " …"
 
 
+class FileContent(NamedTuple):
+    """The start of a file: at most the bytes asked for, and whether that was the whole file."""
+    data: bytes
+    complete: bool
+    size: Optional[int]          # from Content-Length, when GenePattern sends it
+    content_type: str
+
+
+MODULE_LIST_SECONDS = 300        # how long the module list and the user ID are cached
+
+
 class GenePatternClient:
     def __init__(self, settings: Settings, auth: AuthHandler, transport: Optional[httpx.AsyncBaseTransport] = None):
         self.settings = settings
@@ -50,16 +63,39 @@ class GenePatternClient:
             transport=transport,
         )
 
+        self._cache: Dict[str, tuple] = {}
+
     async def aclose(self):
         await self._http.aclose()
 
-    async def request(self, method: str, path: str, *, accept: str = "application/json", **kwargs) -> httpx.Response:
-        """Send an authenticated request; returns the response, or raises GenePatternError."""
+    async def _cached(self, key: str, fetch: Callable[[], Awaitable[Any]], seconds: float = MODULE_LIST_SECONDS):
+        """A value fetched for the current credentials, reused for a few minutes. A new login (different
+        credentials) fetches it again, so nothing cached for one account is shown to another."""
+        creds = await self.auth.credentials()
+        if creds is None:
+            raise GenePatternError(self.auth.unauthorized_message(False))
+        hit = self._cache.get(key)
+        if hit and creds.same_as(hit[0]) and hit[1] > time.monotonic():
+            return hit[2]
+        value = await fetch()
+        self._cache[key] = (await self.auth.credentials(), time.monotonic() + seconds, value)
+        return value
+
+    async def request(self, method: str, path: str, *, accept: str = "application/json",
+                      max_bytes: Optional[int] = None, not_found: Optional[str] = None, **kwargs) -> httpx.Response:
+        """Send an authenticated request; returns the response, or raises GenePatternError.
+
+        path is under /rest unless it's a full URL (only ever one built from settings.genepattern_url).
+        With max_bytes, reads at most that much of the body into response.partial = (bytes, complete).
+        not_found replaces the message for a 404."""
         for attempt in (1, 2):
             creds = await self.auth.credentials()
             headers = {"Accept": accept, **(creds.headers() if creds else {})}
             try:
-                r = await self._http.request(method, path, headers=headers, **kwargs)
+                if max_bytes is None:
+                    r = await self._http.request(method, path, headers=headers, **kwargs)
+                else:
+                    r = await self._send_capped(method, path, headers, max_bytes, **kwargs)
             except httpx.TimeoutException:
                 raise GenePatternError(f"GenePattern at {self.settings.genepattern_url} didn't answer in time. "
                                        "Try again; if it keeps happening, check that the server is up.")
@@ -81,11 +117,26 @@ class GenePatternClient:
             raise GenePatternError(self.auth.unauthorized_message(creds is not None))
         if r.status_code == 403:
             raise GenePatternError(f"GenePattern refused this ({path}): your account isn't allowed to do it. "
-                                   f"{html_to_text(r.text, 200)}".strip())
+                                   f"{html_to_text(_text(r), 200)}".strip())
         if r.status_code == 404:
-            raise GenePatternError(f"Not found on GenePattern: {path}")
+            raise GenePatternError(not_found or f"Not found on GenePattern: {path}")
         if r.status_code >= 400:
-            raise GenePatternError(f"GenePattern answered HTTP {r.status_code} for {path}: {html_to_text(r.text, 300)}")
+            raise GenePatternError(f"GenePattern answered HTTP {r.status_code} for {path}: {html_to_text(_text(r), 300)}")
+        return r
+
+    async def _send_capped(self, method, path, headers, max_bytes, **kwargs) -> httpx.Response:
+        r = await self._http.send(self._http.build_request(method, path, headers=headers, **kwargs), stream=True)
+        try:
+            buf = bytearray()
+            complete = True
+            async for chunk in r.aiter_bytes():
+                buf += chunk
+                if len(buf) > max_bytes:
+                    complete = False
+                    break
+            r.partial = (bytes(buf[:max_bytes]), complete)
+        finally:
+            await r.aclose()
         return r
 
     async def get_json(self, path: str, **kwargs) -> Any:
@@ -120,8 +171,97 @@ class GenePatternClient:
             raise GenePatternError("GenePattern sent an unexpected answer for /v1/disk.")
         return data
 
+    async def current_user_cached(self) -> str:
+        return await self._cached("user", self.current_user)
+
+    async def is_admin_cached(self) -> bool:
+        return await self._cached("admin", self.is_admin)
+
+    # modules
+
+    async def list_modules(self) -> List[dict]:
+        """The modules and pipelines this user can run (latest versions; hidden categories left out):
+        lsid, name, description, version, documentation, categories, suites, tags. Cached a few minutes."""
+        async def fetch():
+            data = await self.get_json("/v1/tasks/all.json")
+            if not isinstance(data, dict) or not isinstance(data.get("all_modules"), list):
+                raise GenePatternError("GenePattern sent an unexpected module list.")
+            return data["all_modules"]
+        return await self._cached("modules", fetch)
+
+    async def get_module(self, name_or_lsid: str, not_found: Optional[str] = None) -> dict:
+        """One module: name, version, lsid, description, documentation, categories, taskType,
+        file_formats, children (pipelines), eulaInfo, and params: [{name: {attributes, description,
+        choiceInfo?}}]."""
+        data = await self.get_json(f"/v1/tasks/{quote(name_or_lsid, safe='')}", not_found=not_found, params={
+            "includeSupportFiles": "false", "includeParamGroups": "false", "includeMemorySettings": "false"})
+        if not isinstance(data, dict) or not isinstance(data.get("params"), list):
+            raise GenePatternError(f"GenePattern sent an unexpected description of {name_or_lsid}.")
+        return data
+
+    # jobs
+
+    async def search_jobs(self, page: int = 1, page_size: int = 20, module: Optional[str] = None,
+                          tag: Optional[str] = None, user_id: Optional[str] = None, all_users: bool = False) -> dict:
+        """Jobs, newest first: {items: [job], nav: {page, numPages, numItems}}. The signed-in user's
+        unless user_id names another user or all_users is set (GenePattern allows both only for admins;
+        callers check first). userId is always sent otherwise: without it, GenePattern returns every
+        user's jobs to an admin."""
+        params = {"page": page, "pageSize": page_size,
+                  "includeChildren": "false", "includeInputParams": "false", "includeOutputFiles": "true",
+                  "includePermissions": "false", "prettyPrint": "false"}
+        if not all_users:
+            params["userId"] = user_id or await self.current_user_cached()
+        if module:
+            params["module"] = module
+        if tag:
+            params["tag"] = tag
+        data = await self.get_json("/v1/jobs", params=params)
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            raise GenePatternError("GenePattern sent an unexpected job list.")
+        return data
+
+    async def get_job(self, job_id: str) -> dict:
+        """One job with its inputs, output files, status and (for pipelines and batches) children."""
+        data = await self.get_json(f"/v1/jobs/{quote(job_id, safe='')}", not_found=_no_job(job_id), params={
+            "includeInputParams": "true", "includeChildren": "true", "includeOutputFiles": "true",
+            "includePermissions": "false", "prettyPrint": "false"})
+        if not isinstance(data, dict) or "jobId" not in data:
+            raise GenePatternError(f"GenePattern sent an unexpected answer for job {job_id}.")
+        return data
+
+    async def job_status(self, job_id: str) -> dict:
+        """{isFinished, hasError, isPending, statusFlag, statusMessage, ...}"""
+        data = await self.get_json(f"/v1/jobs/{quote(job_id, safe='')}/status.json", not_found=_no_job(job_id))
+        if not isinstance(data, dict):
+            raise GenePatternError(f"GenePattern sent an unexpected status for job {job_id}.")
+        return data
+
+    async def read_job_file(self, job_id: str, path: str, max_bytes: int) -> FileContent:
+        """The start of a job's result file. The URL is built from the configured server, never taken
+        from a GenePattern answer, so the token only ever goes to that server."""
+        url = (f"{self.settings.genepattern_url}/jobResults/{quote(job_id, safe='')}/"
+               f"{quote(path.lstrip('/'), safe='/')}")
+        r = await self.request("GET", url, accept="*/*", max_bytes=max_bytes,
+                               not_found=f"Job {job_id} has no file {path} (it may have been deleted).")
+        data, complete = r.partial
+        size = r.headers.get("Content-Length")
+        return FileContent(data, complete, int(size) if size and size.isdigit() else None,
+                           r.headers.get("Content-Type", ""))
+
     async def system_message(self) -> Optional[str]:
         """The server's system message as plain text, or None if there isn't one."""
         r = await self.request("GET", "/v1/config/system-message", accept="text/html")
         text = html_to_text(r.text)
         return text or None
+
+
+def _text(r: httpx.Response) -> str:
+    partial = getattr(r, "partial", None)
+    if partial is not None:
+        return partial[0].decode("utf-8", "replace")
+    return r.text
+
+
+def _no_job(job_id: str) -> str:
+    return f"There's no job {job_id} on this GenePattern server, or it isn't yours (list_jobs shows yours)."
