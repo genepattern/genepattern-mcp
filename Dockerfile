@@ -1,14 +1,9 @@
-FROM python:3.11-slim
+FROM python:3.12-slim
 
-# Install system dependencies
-RUN apt-get -y update && \
-    apt-get -y install wget git bzip2 libcurl4-gnutls-dev nano
-
-# Install MCP server
-# RUN git clone https://github.com/genepattern/genepattern-mcp.git /srv/genepattern-mcp
+# genepattern-mcp 2.0 runs over stdio: run with `docker run -i --rm -e GENEPATTERN_KEY ... IMAGE
+#   --genepattern https://YOUR.GENEPATTERN.SERVER/gp`. (The HTTP server for GenePattern Copilot is on the 1.x branch.)
 COPY . /srv/genepattern-mcp/
 WORKDIR /srv/genepattern-mcp
-RUN pip install -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt && pip install --no-cache-dir --no-deps .
 
-EXPOSE 3000
-CMD export PYTHONPATH=$PYTHONPATH:/srv/genepattern-mcp; python server.py
+ENTRYPOINT ["genepattern-mcp", "serve"]

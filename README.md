@@ -9,6 +9,10 @@
 
 </div>
 
+> **This is the `2.0` development branch.** genepattern-mcp 2.0 is being built here and is not
+> ready for use: most tools aren't written yet. For the current release, use the `main` branch;
+> GenePattern Copilot uses the `1.x` branch. Until 2.0 is released, the instructions below describe `main`.
+
 ---
 
 ## Why GenePattern MCP?
@@ -78,6 +82,7 @@ export GENEPATTERN_KEY="YOUR_TOKEN"
 ```bash
 python get-token.py -s https://YOUR.GENEPATTERN.SERVER/gp -u YOUR_USERNAME
 # Asks for your password (not shown), then prints: export GENEPATTERN_KEY="..."
+
 ```
 
 The helper sends the password in the request body, not the URL. Tokens from GenePattern last one day

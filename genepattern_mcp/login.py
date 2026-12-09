@@ -2,7 +2,8 @@
 Get a GenePattern token through the browser, with no GenePattern password, and keep it in the
 system keychain.
 
-    python -m genepattern_mcp.login --genepattern https://YOUR.GENEPATTERN.SERVER/gp
+    genepattern-mcp login --genepattern https://YOUR.GENEPATTERN.SERVER/gp
+    (or, without installing the package: python -m genepattern_mcp.login ...)
 
 How it works (OAuth 2.0 authorization code with PKCE, for apps on the user's computer, RFC 8252):
 
@@ -28,8 +29,6 @@ import html
 import os
 import re
 import secrets
-import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -39,13 +38,14 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import requests
 
+from . import keychain
+from .keychain import _SAFE_FOR_SECURITY, canonical_server, default_keychain_name  # noqa: F401 (used by callers)
+
 CLIENT_ID = "genepattern-mcp"
 CALLBACK_PATH = "/callback"
 HTTP_TIMEOUT = 30
 # seconds the listener waits for an accepted connection to send its request
 CONNECTION_TIMEOUT = 10
-# what may go into a `security -i` command line between double quotes without escaping
-_SAFE_FOR_SECURITY = re.compile(r"^[A-Za-z0-9._@~+/=:-]+$")
 
 
 class LoginError(Exception):
@@ -204,62 +204,14 @@ def _error_text(r):
         return ""
 
 
-# ---- the keychain
-
-def canonical_server(gp_url):
-    """scheme://host:port/path, lower-case scheme and host, the port always given, no trailing slash."""
-    u = urlparse(gp_url)
-    scheme = u.scheme.lower()
-    port = u.port or {"https": 443, "http": 80}.get(scheme)
-    return f"{scheme}://{(u.hostname or '').lower()}:{port}/{u.path.strip('/')}"
-
-
-def default_keychain_name(gp_url):
-    """genepattern-<host>-<digest>: the host name to read, and 12 hex digits of the SHA-256 of the
-    whole canonical address (scheme, host, port, path), so different servers never share an entry
-    (a start script reading one server's entry must not get another server's token)."""
-    digest = hashlib.sha256(canonical_server(gp_url).encode("utf-8")).hexdigest()[:12]
-    host = re.sub(r"[^a-z0-9.-]+", "-", (urlparse(gp_url).hostname or "server").lower())
-    return f"genepattern-{host}-{digest}"
-
+# ---- the keychain (see keychain.py)
 
 def store_token(service, account, token, keychain_file=None):
-    """Store the token as a generic password (service, account). Returns where it went."""
-    if sys.platform == "darwin" and shutil.which("security"):
-        return _store_macos(service, account, token, keychain_file)
-    if keychain_file:
-        raise LoginError("--keychain-file works only on macOS.")
+    """Store the token in the keychain; returns where it went. Raises LoginError."""
     try:
-        import keyring
-        keyring.set_password(service, account, token)
-        if keyring.get_password(service, account) != token:
-            raise LoginError("The keychain didn't keep the token.")
-    except ImportError:
-        raise LoginError("Storing the token needs the keyring package: pip install keyring")
-    except LoginError:
-        raise
-    except Exception as e:  # keyring.errors.* (e.g. no backend available)
-        raise LoginError(f"Could not store the token in the keychain: {type(e).__name__}: {e}")
-    return "the system keychain"
-
-
-def _store_macos(service, account, token, keychain_file):
-    for what, value in (("keychain name", service), ("account", account), ("token", token)):
-        if not _SAFE_FOR_SECURITY.match(value):
-            raise LoginError(f"Unexpected characters in the {what}; not storing it.")
-    target = f' "{keychain_file}"' if keychain_file else ""
-    if keychain_file and '"' in keychain_file:
-        raise LoginError("Unexpected characters in --keychain-file.")
-    # `security -i` reads commands from stdin, so the token never appears in a process listing
-    command = f'add-generic-password -U -a "{account}" -s "{service}" -w "{token}"{target}\n'
-    out = subprocess.run(["security", "-i"], input=command, capture_output=True, text=True, timeout=60)
-    check = subprocess.run(["security", "find-generic-password", "-a", account, "-s", service, "-w"]
-                           + ([keychain_file] if keychain_file else []),
-                           capture_output=True, text=True, timeout=60)
-    if check.returncode != 0 or check.stdout.strip() != token:
-        detail = (out.stderr or check.stderr).replace(token, "<token>").strip()[:200]
-        raise LoginError(f"Could not store the token in the keychain. {detail}")
-    return keychain_file or "the login keychain"
+        return keychain.store_token(service, account, token, keychain_file)
+    except keychain.KeychainError as e:
+        raise LoginError(str(e))
 
 
 # ---- the command
@@ -298,8 +250,8 @@ def login(gp_url, keychain_name, account, verify=True, timeout=300, open_browser
     return user
 
 
-def main(argv=None):
-    p = argparse.ArgumentParser(prog="python -m genepattern_mcp.login",
+def main(argv=None, prog="python -m genepattern_mcp.login"):
+    p = argparse.ArgumentParser(prog=prog,
                                 description="Sign in to GenePattern in the browser and keep a token in the keychain.")
     p.add_argument("--genepattern", "-g", default=os.getenv("GENEPATTERN_URL"),
                    help="GenePattern server URL, including /gp (env GENEPATTERN_URL)")
