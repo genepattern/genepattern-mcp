@@ -170,6 +170,11 @@ JOBS = {
 JOBS[200] = job(200, "failed", [("stderr.txt", "txt")], owner="bob")
 JOBS[201] = job(201, "finished", owner="bob", tags=["paper"])
 FILES["200/stderr.txt"] = "bob's error\n"
+TINY_WEBP = image_bytes(Image.new("RGB", (8, 8), (1, 2, 3)), "WEBP")
+FILES.update({"50/a.webp": TINY_WEBP, "50/b.webp": TINY_WEBP, "50/c.webp": TINY_WEBP, "50/result.txt": "the result\n"})
+JOBS[50] = job(50, "finished", [("a.webp", "webp"), ("b.webp", "webp"), ("c.webp", "webp"), ("result.txt", "txt")])
+JOBS[51] = job(51, "finished", [(f"part{i:03}.txt", "txt") for i in range(250)] + [("stdout.txt", "txt")],
+                children=[job(1000 + i, "finished") for i in range(120)])
 for i in range(107, 140):
     JOBS[i] = job(i, "finished", module="ComparativeMarkerSelection")
 
@@ -484,6 +489,23 @@ class ToolTests(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 3)
         self.assertEqual(r["status"], "running")
 
+    def test_big_jobs_list_a_capped_number_of_files_and_children(self):
+        r = self.call("get_job", {"job_id": 51, "preview": False})
+        names = [o["name"] for o in r["outputs"]]
+        self.assertEqual((len(names), r["total_outputs"]), (200, 252))
+        self.assertIn("stdout.txt", names)                    # logs are always listed
+        self.assertIn("gp_execution_log.txt", names)
+        self.assertEqual((len(r["children"]), r["total_children"]), (100, 120))
+        self.assertIn("Listed 200 of the job's 252 files", " ".join(r["notes"]))
+        self.assertIn("Listed 100 of the job's 120 child jobs", " ".join(r["notes"]))
+        text = self.call("read_job_output", {"job_id": 51, "file": "nope.txt"})
+        self.assertIn("and 202 more", text)
+
+    def test_images_dont_use_up_preview_slots(self):
+        r = self.call("get_job", {"job_id": 50})
+        self.assertEqual([p["file"] for p in r["previews"]], ["result.txt"])
+        self.assertFalse(any("webp" in u for _, u, _ in self.fake.seen))   # not even downloaded
+
     def test_wait_gives_up(self):
         r = self.call("get_job", {"job_id": 103, "wait_seconds": 1})
         self.assertEqual(r["status"], "running")
@@ -566,6 +588,18 @@ class ToolTests(unittest.TestCase):
         self.assertGreater(len(FILES["101/photo.jpg"]), 1_000_000)
         self.check_whole_image(*self.image_result("photo.jpg"), "image/jpeg")
 
+    def test_too_many_pixels_is_link_only_and_not_decoded(self):
+        old = jobs_module.IMAGE_MAX_PIXELS
+        try:   # plot.png is 120x80 = 9600 pixels
+            for limit, says in ((5000, "too large (120x80 pixels)"),      # Pillow would only warn: our check
+                                (1000, "too large (over 1,000 pixels)")):  # Pillow refuses it itself
+                jobs_module.IMAGE_MAX_PIXELS = limit
+                result = self.call("read_job_output", {"job_id": 101, "file": "plot.png"}, full=True)
+                self.assertEqual([c.type for c in result.content], ["text"])
+                self.assertIn(says, result.structuredContent["notes"][0])
+        finally:
+            jobs_module.IMAGE_MAX_PIXELS = old
+
     def test_tiff_is_sent_as_png(self):
         info, mime, data = self.image_result("scan.tif")
         self.assertEqual(mime, "image/png")
@@ -616,6 +650,27 @@ class ToolTests(unittest.TestCase):
         self.assertEqual([(j["job_id"], j["owner"]) for j in second["jobs"]], [(201, "bob"), (200, "bob")])
         last = [(parse_qs(urlparse(u).query), a) for _, u, a in self.fake.seen if urlparse(u).path == "/gp/rest/v1/jobs"][-1]
         self.assertEqual((last[0]["userId"], last[1]), (["bob"], f"Bearer {TOKEN_BOB}"))
+
+    def test_an_explicit_user_stays_that_user_after_a_new_login(self):
+        keychain = [TOKEN]
+        settings = Settings(genepattern_url=GP, keychain_name="genepattern-x", keychain_account="me")
+        auth = TokenAuth(settings, read_token=lambda service, account: keychain[0])
+        client = GenePatternClient(settings, auth, transport=httpx.MockTransport(self.fake.async_handler))
+        server = create_server(settings, client=client)
+
+        async def run():
+            async with create_connected_server_and_client_session(server._mcp_server) as session:
+                first = await session.call_tool("list_jobs", {"user": "alice", "limit": 2})
+                del self.fake.tokens[TOKEN]
+                keychain[0] = TOKEN_BOB
+                second = await session.call_tool("list_jobs", {"user": "alice"})
+                return first, second
+        first, second = asyncio.run(run())
+        self.assertEqual({j["owner"] for j in first.structuredContent["jobs"]}, {"alice"})
+        # bob isn't an admin, so GenePattern refuses alice's jobs: an error, not bob's jobs presented as alice's
+        self.assertTrue(second.isError, second.structuredContent)
+        last = [parse_qs(urlparse(u).query) for _, u, _ in self.fake.seen if urlparse(u).path == "/gp/rest/v1/jobs"][-1]
+        self.assertEqual(last["userId"], ["alice"])
 
     def test_nothing_is_cached_for_the_wrong_account(self):
         settings = Settings(genepattern_url=GP, keychain_name="genepattern-x", keychain_account="me")

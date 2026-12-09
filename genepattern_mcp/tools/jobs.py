@@ -7,6 +7,7 @@ import base64
 import io
 import os
 import time
+import warnings
 from typing import Annotated, Dict, List, Literal, Optional, Tuple, Union
 from urllib.parse import quote
 
@@ -17,6 +18,7 @@ from pydantic import BaseModel, Field
 from ..client import GenePatternClient, GenePatternError
 
 MAX_LIST = 100
+MAX_OUTPUTS, MAX_CHILDREN = 200, 100            # get_job lists at most these; the rest are counted
 SCAN_PAGES, SCAN_PAGE_SIZE = 4, 50       # list_jobs with a status filter looks at the 200 newest jobs
 MAX_WAIT_SECONDS = 50
 POLL_SECONDS = 3.0
@@ -27,7 +29,7 @@ MAX_LINES, MAX_LINE_CHARS, MAX_TEXT_CHARS = 1000, 2000, 100_000
 LOG_NAMES = {"stdout.txt", "stderr.txt", "gp_execution_log.txt"}
 BINARY_EXTENSIONS = {
     "zip", "gz", "tgz", "bz2", "xz", "7z", "tar", "bam", "bai", "cram", "crai", "bw", "bigwig", "bb", "pdf",
-    "png", "jpg", "jpeg", "gif", "tif", "tiff", "bmp", "xls", "xlsx", "doc", "docx", "ppt", "pptx", "h5",
+    "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp", "xls", "xlsx", "doc", "docx", "ppt", "pptx", "h5",
     "h5ad", "hdf5", "loom", "rds", "rda", "rdata", "pkl", "pickle", "npy", "npz", "jar", "class", "so",
     "bin", "dat", "parquet", "feather", "sqlite", "db", "mat", "fcs", "cel",
 }
@@ -89,9 +91,11 @@ class JobDetail(BaseModel):
     max_memory: Optional[str] = None
     inputs: Dict[str, Union[str, List[str]]] = Field(default_factory=dict, description="parameter values used")
     outputs: List[OutputFile] = Field(default_factory=list, description="result files, including stdout.txt and stderr.txt")
+    total_outputs: int = Field(0, description="all of the job's files; more than listed when the list was cut")
     previews: List[Preview] = Field(default_factory=list, description="the first lines of small text outputs")
     stderr_tail: Optional[List[str]] = Field(None, description="for a failed job, the end of stderr.txt")
     children: List[JobSummary] = Field(default_factory=list, description="the steps of a pipeline or batch job")
+    total_children: int = Field(0, description="all child jobs; more than listed when the list was cut")
     web_link: str = Field(description="the job's page in the GenePattern web UI")
     notes: List[str] = Field(default_factory=list)
 
@@ -167,6 +171,12 @@ def _files(job: dict) -> List[dict]:
     return files
 
 
+def _listed(files: List[dict]) -> List[dict]:
+    """At most MAX_OUTPUTS files, always including stdout.txt, stderr.txt and the execution log."""
+    logs = [f for f in files if f["name"] in LOG_NAMES]
+    return [f for f in files if f["name"] not in LOG_NAMES][:MAX_OUTPUTS - len(logs)] + logs
+
+
 def _inputs(job: dict) -> Dict[str, Union[str, List[str]]]:
     inputs: Dict[str, Union[str, List[str]]] = {}
     for entry in job.get("inputParams") or []:
@@ -227,13 +237,13 @@ def register(registry, gp: GenePatternClient):
         page = max(1, page)
         search = {"module": module, "tag": tag}
         user = (user or "").strip()
-        if user and user != await gp.current_user_cached():
-            if not await gp.is_admin_cached():
+        if user:
+            if (user == "*" or user != await gp.current_user_cached()) and not await gp.is_admin_cached():
                 raise GenePatternError("Only GenePattern admins can list other users' jobs; leave out user to "
                                        "list your own.")
             if user == "*":
                 search["all_users"] = True
-            else:
+            else:   # always sent, even for yourself, so a new login can't silently change whose jobs these are
                 search["user_id"] = user
         if status == "any":
             data = await gp.search_jobs(page=page, page_size=limit, **search)
@@ -277,13 +287,19 @@ def register(registry, gp: GenePatternClient):
             cpu_time=status.get("cpuTime"), max_memory=status.get("maxMemory"),
             inputs=_inputs(job),
             outputs=[OutputFile(name=f["name"], size=f["size"], kind=f["kind"], url=file_url(job_id, f["name"]))
-                     for f in files],
+                     for f in _listed(files)],
+            total_outputs=len(files),
             web_link=f"{base}/pages/index.jsf?jobid={job_id}",
         )
+        if len(files) > len(result.outputs):
+            result.notes.append(f"Listed {len(result.outputs)} of the job's {len(files)} files; web_link shows them "
+                                "all, and read_job_output reads any of them by name.")
         children = (job.get("children") or {}).get("items") if isinstance(job.get("children"), dict) else None
-        for c in children or []:
-            if isinstance(c, dict) and "jobId" in c and str(c["jobId"]) != str(job_id):
-                result.children.append(_summary(c))
+        kids = [c for c in children or [] if isinstance(c, dict) and "jobId" in c and str(c["jobId"]) != str(job_id)]
+        result.children = [_summary(c) for c in kids[:MAX_CHILDREN]]
+        result.total_children = len(kids)
+        if len(kids) > MAX_CHILDREN:
+            result.notes.append(f"Listed {MAX_CHILDREN} of the job's {len(kids)} child jobs; web_link shows them all.")
         if result.status == "failed" and any(f["name"] == "stderr.txt" for f in files):
             result.stderr_tail = await _stderr_tail(gp, str(job_id), result)
         if preview and result.status in ("finished", "failed"):
@@ -306,8 +322,9 @@ def register(registry, gp: GenePatternClient):
         files = _files(job)
         f = _find_file(files, file)
         if f is None:
-            names = ", ".join(x["name"] for x in files) or "none"
-            raise GenePatternError(f"Job {job_id} has no file {file}. Its files: {names}.")
+            names = ", ".join(x["name"] for x in files[:50]) or "none"
+            more = f" (and {len(files) - 50} more; get_job lists them)" if len(files) > 50 else ""
+            raise GenePatternError(f"Job {job_id} has no file {file}. Its files: {names}{more}.")
         window = FileWindow(job_id=job_id, file=f["name"], size=f["size"], url=file_url(job_id, f["name"]),
                             start_line=start_line)
         ext = _extension(f["name"])
@@ -363,6 +380,9 @@ async def _image(gp: GenePatternClient, job_id: str, f: dict, window: FileWindow
         return window
     try:
         data, mime, info = await asyncio.to_thread(prepare_image, content.data, _extension(f["name"]))
+    except ImageTooLarge as e:
+        window.notes.append(f"This image is too large ({e} pixels) to scale down here; open url to see it.")
+        return window
     except Exception as e:  # a damaged or unusual file: say so, and give the link
         window.notes.append(f"Couldn't read this as an image ({type(e).__name__}); open url to see it.")
         return window
@@ -376,15 +396,27 @@ async def _image(gp: GenePatternClient, job_id: str, f: dict, window: FileWindow
         structuredContent=window.model_dump(mode="json"))
 
 
+class ImageTooLarge(Exception):
+    """More pixels than IMAGE_MAX_PIXELS: not decoded at all."""
+
+
 def prepare_image(data: bytes, ext: str, limit: Optional[int] = None) -> Tuple[bytes, str, ImageInfo]:
     """The image to return, at most `limit` bytes: the file itself when it's small enough and in a format
     clients show; otherwise the whole image re-encoded, scaled down step by step until it fits."""
     from PIL import Image
     limit = limit or IMAGE_MAX_BYTES
     Image.MAX_IMAGE_PIXELS = IMAGE_MAX_PIXELS
-    with Image.open(io.BytesIO(data)) as im:
-        im.load()                     # the first frame of an animation
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+            opened = Image.open(io.BytesIO(data))   # reads only the header
+    except Image.DecompressionBombError:            # over twice the limit: Pillow refuses it outright
+        raise ImageTooLarge(f"over {IMAGE_MAX_PIXELS:,}")
+    with opened as im:
         ow, oh = im.size
+        if ow * oh > IMAGE_MAX_PIXELS:     # Pillow only warns up to twice its limit: check before decoding
+            raise ImageTooLarge(f"{ow}x{oh}")
+        im.load()                     # the first frame of an animation
         if ext in IMAGE_MIME and len(data) <= limit:
             return data, IMAGE_MIME[ext], ImageInfo(format=IMAGE_MIME[ext], width=ow, height=oh, original_width=ow,
                                                     original_height=oh, bytes=len(data), downsampled=False)
