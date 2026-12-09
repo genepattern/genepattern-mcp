@@ -1,0 +1,7 @@
+{
+  "name": "gp-eval",
+  "version": "0.0.0",
+  "description": "Test only, never installed: the GenePattern skill (linked from ../skills) with the genepattern MCP server declared so the eval cases can mock its tools. The server is never started.",
+  "author": { "name": "GenePattern" },
+  "experimental": { "evals": "cases" }
+}

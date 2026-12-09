@@ -172,3 +172,7 @@ cython_debug/
 
 # PyPI configuration file
 .pypirc
+
+# skill evals: the copy of the skill evals/run.sh makes, and results
+evals/skills/
+evals/cases/results/

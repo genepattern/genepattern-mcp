@@ -1,0 +1,1 @@
+{"modules": [{"name": "ConvertLineEndings", "version": "2", "description": "Converts line endings to the host operating system's format", "categories": ["Preprocess & Utilities"]}], "total_matches": 1, "note": null}
