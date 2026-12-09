@@ -4,6 +4,7 @@ passed to create_server(). Nothing reads environment variables after this.
 """
 import getpass
 import os
+import shlex
 import ssl
 from typing import Literal, Optional
 from urllib.parse import urlparse
@@ -62,5 +63,11 @@ class Settings(BaseModel):
         return True
 
     def login_command(self) -> str:
-        """The command that gets a new token into this server's keychain entry."""
-        return f"genepattern-mcp login --genepattern {self.genepattern_url} --keychain-name {self.keychain_entry}"
+        """The command that gets a new token into the keychain entry this server reads, quoted for a shell."""
+        args = ["genepattern-mcp", "login", "--genepattern", self.genepattern_url,
+                "--keychain-name", self.keychain_entry]
+        if self.keychain_account != getpass.getuser():   # login's default account is the same login name
+            args += ["--account", self.keychain_account]
+        if self.ca_bundle:
+            args += ["--ca-bundle", self.ca_bundle]
+        return shlex.join(args)

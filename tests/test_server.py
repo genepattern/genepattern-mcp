@@ -11,6 +11,7 @@ import datetime
 import ipaddress
 import json
 import os
+import shlex
 import ssl
 import subprocess
 import sys
@@ -278,6 +279,7 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(result.isError)
         text = result.content[0].text
         self.assertIn("GENEPATTERN_KEY", text)
+        self.assertIn("Remove that token", text)            # a new login alone wouldn't replace it
         self.assertIn("genepattern-mcp login", text)
         self.assertNotIn("Tomcat", text)
 
@@ -305,7 +307,36 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(result.isError)
         self.assertIn("Not signed in", result.content[0].text)
         self.assertIn("genepattern-mcp login --genepattern", result.content[0].text)
+        self.assertIn("--account tester", result.content[0].text)   # login writes where serve reads
         self.assertEqual([s[2] for s in FakeGenePattern.seen], [None])   # no Authorization header sent
+
+    def test_first_login_while_the_server_runs(self):
+        tmp = tempfile.mkdtemp()
+        env = keychain_env(tmp, self.base_env(key=None))
+
+        def first_login(i):
+            fake_store(tmp, "tester", "genepattern-first", TOKEN)
+        _, (before, after), _ = self.session(
+            *self.gp_args(), "--keychain-name", "genepattern-first", "--account", "tester", env=env,
+            calls=[("whoami", {}), ("whoami", {})], between=first_login)
+        self.assertIn("Not signed in", before.content[0].text)
+        self.assertFalse(after.isError, after)
+        self.assertEqual(after.structuredContent["user"], "alice")
+
+    def test_login_command_keeps_account_and_ca_bundle(self):
+        ca = os.path.join(self.tmp, "my certs", "internal ca.crt")
+        os.makedirs(os.path.dirname(ca), exist_ok=True)
+        open(ca, "w").close()
+        s = Settings(genepattern_url=self.gp_url, keychain_name="genepattern-x", keychain_account="tester",
+                     ca_bundle=ca)
+        args = shlex.split(s.login_command())
+        self.assertEqual(args[:2], ["genepattern-mcp", "login"])
+        self.assertEqual(args[args.index("--account") + 1], "tester")
+        self.assertEqual(args[args.index("--ca-bundle") + 1], ca)
+        self.assertEqual(args[args.index("--keychain-name") + 1], "genepattern-x")
+        plain = Settings(genepattern_url=self.gp_url, keychain_name="genepattern-x")
+        self.assertNotIn("--account", plain.login_command())   # the default account needs no option
+        self.assertNotIn("--ca-bundle", plain.login_command())
 
     def test_token_auth_rereads_the_keychain_once_after_a_401(self):
         reads = []

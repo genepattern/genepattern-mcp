@@ -58,7 +58,6 @@ class TokenAuth(AuthHandler):
         self._fixed = settings.token.get_secret_value() if settings.token else None
         self._read_token = read_token
         self._cached: Optional[str] = None
-        self._loaded = False
 
     @property
     def uses_keychain(self) -> bool:
@@ -67,7 +66,7 @@ class TokenAuth(AuthHandler):
     async def credentials(self):
         if self._fixed:
             return GenePatternCredentials(self._fixed)
-        if not self._loaded:
+        if self._cached is None:   # not read yet, or empty: a first login may have happened since
             await self._load()
         return GenePatternCredentials(self._cached) if self._cached else None
 
@@ -79,7 +78,6 @@ class TokenAuth(AuthHandler):
             log.warning("%s", e)
             token = None
         self._cached = token or None
-        self._loaded = True
 
     async def refresh(self):
         if self._fixed:
@@ -91,8 +89,10 @@ class TokenAuth(AuthHandler):
     def unauthorized_message(self, had_credentials):
         cmd = self._settings.login_command()
         if self._fixed:
-            return ("GenePattern didn't accept the token in GENEPATTERN_KEY; it may have expired (tokens last "
-                    f"one day). Get a new one in a terminal with `{cmd}`, then restart the MCP server.")
+            return ("GenePattern didn't accept the fixed token this MCP server was started with (GENEPATTERN_KEY, "
+                    "or --key in a 1.x start script); it may have expired (tokens last one day). Remove that "
+                    "token from the MCP server's configuration so it uses the keychain instead, run "
+                    f"`{cmd}` in a terminal, then restart the MCP server.")
         if had_credentials:
             return (f"Your GenePattern login has expired. Run `{cmd}` in a terminal, then try again "
                     "(no need to restart the MCP server).")
