@@ -24,7 +24,10 @@ API. Read this first, then `README.md` (what users see). Planning notes, such as
 - `tools/`: one module per area, each with `register(registry, gp)`; tools return Pydantic models
   (structured output) and reach GenePattern only through the client. `account.py` (`whoami`),
   `modules.py` (`find_modules`, `describe_module`), `jobs.py` (`list_jobs`, `get_job`,
-  `read_job_output`). Results are capped (list sizes, preview and window lengths, bytes read) and
+  `read_job_output`), `run.py` (`run_module`, kind write; `cancel_job`, kind destructive).
+  `run_module` refuses only what would certainly fail (unknown parameter, missing required value,
+  value outside a fixed list, several values for a one-value parameter, a file on this server that
+  doesn't exist, a pending license, a pipeline with a missing step); everything else is a warning. Results are capped (list sizes, preview and window lengths, bytes read) and
   say when they were cut; binary files are never read, except images: `read_job_output` returns a
   PNG, JPEG, GIF or WebP as MCP image content (with the JSON), and one over 1 MB, or a TIFF or BMP,
   is re-encoded with Pillow and scaled down as a whole until it fits (never cropped).
@@ -95,7 +98,16 @@ API. Read this first, then `README.md` (what users see). Planning notes, such as
   `status` has isPending, isFinished and hasError; `outputFiles` and `logFiles` have path, fileLength,
   kind and a link whose host is whatever GenePattern thinks it is, so file URLs are built from the
   configured server instead; `inputParams` also lists each output file as `{name: "<job>/<name>"}`.
-  Another user's job answers 403.
+  Another user's job answers 403. `inputParams` stores files on the server as
+  `<GenePatternURL>users/...`; `get_job` expands that placeholder.
+- Running jobs: `POST /rest/v1/jobs` takes `{lsid, params: [{name, values: [str]}], tags}`, fills
+  defaults itself, and answers 201 `{jobId, jobUri}`, or 403 ("Disk usage exceeded.", "Max simultaneous
+  jobs exceeded."). File inputs are URLs: a Files-tab file is `<server>/gp/users/<user>/<path>`, a job
+  output `<server>/gp/jobResults/<job>/<file>`; bearer tokens work on both. Job options (job.memory,
+  job.cpuCount, job.queue, ...) come from `GET /rest/v1/tasks/{name}` with includeMemorySettings as
+  `config["job.inputParams"]` and are sent like parameters; GenePattern checks them for non-admins.
+  `DELETE /rest/v1/jobs/{id}/terminate` cancels (status CANCELLED). `POST /rest/v1/upload/whole?path=`
+  wants the full URL of the target (`<server>/gp/users/<user>/<file>`) and an existing folder.
 - Servers older than b442 read the token request's parameters only from the query string;
   `get-token.py` falls back to that.
 - Lab-specific material (the SBP server, its Slurm cluster, setup guides, lab skill references)

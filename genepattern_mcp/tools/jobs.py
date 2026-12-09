@@ -177,11 +177,13 @@ def _listed(files: List[dict]) -> List[dict]:
     return [f for f in files if f["name"] not in LOG_NAMES][:MAX_OUTPUTS - len(logs)] + logs
 
 
-def _inputs(job: dict) -> Dict[str, Union[str, List[str]]]:
+def _inputs(job: dict, base: str) -> Dict[str, Union[str, List[str]]]:
     inputs: Dict[str, Union[str, List[str]]] = {}
     for entry in job.get("inputParams") or []:
         for k, v in (entry.items() if isinstance(entry, dict) else ()):
             v = "" if v is None else str(v)
+            if v.startswith("<GenePatternURL>"):   # how GenePattern stores files on itself
+                v = base + "/" + v[len("<GenePatternURL>"):]
             if v == f"{job.get('jobId')}/{k}":
                 continue  # GenePattern lists each output file among the parameters, as "<job>/<file>"
             if k in inputs:
@@ -285,7 +287,7 @@ def register(registry, gp: GenePatternClient):
             status=job_state(status), status_message=status.get("statusMessage") or None,
             submitted=job.get("dateSubmitted"), completed=job.get("dateCompleted"),
             cpu_time=status.get("cpuTime"), max_memory=status.get("maxMemory"),
-            inputs=_inputs(job),
+            inputs=_inputs(job, base),
             outputs=[OutputFile(name=f["name"], size=f["size"], kind=f["kind"], url=file_url(job_id, f["name"]))
                      for f in _listed(files)],
             total_outputs=len(files),

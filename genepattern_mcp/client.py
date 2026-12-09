@@ -87,14 +87,17 @@ class GenePatternClient:
         raise GenePatternError("The GenePattern login kept changing during the request; try again.")
 
     async def request(self, method: str, path: str, *, accept: str = "application/json",
-                      max_bytes: Optional[int] = None, not_found: Optional[str] = None, **kwargs) -> httpx.Response:
+                      max_bytes: Optional[int] = None, not_found: Optional[str] = None,
+                      forbidden: Optional[str] = None, unsure: Optional[str] = None, **kwargs) -> httpx.Response:
         """Send an authenticated request; returns the response, or raises GenePatternError.
 
         path is under /rest unless it's a full URL (only ever one built from settings.genepattern_url).
         With max_bytes, reads at most that much of the body into response.partial = (bytes, complete).
         not_found replaces the message for a 404. params may be an async function returning the query
         parameters, called for each attempt, so values that depend on the account (the user ID) are
-        rebuilt when a refresh after a 401 brings different credentials."""
+        rebuilt when a refresh after a 401 brings different credentials. unsure replaces the message when
+        the request may have reached GenePattern but no answer came back (a read timeout, a dropped
+        connection): for requests that mustn't simply be retried, such as starting a job."""
         params_fn = kwargs.pop("params") if callable(kwargs.get("params")) else None
         for attempt in (1, 2):
             if params_fn is not None:
@@ -106,7 +109,9 @@ class GenePatternClient:
                     r = await self._http.request(method, path, headers=headers, **kwargs)
                 else:
                     r = await self._send_capped(method, path, headers, max_bytes, **kwargs)
-            except httpx.TimeoutException:
+            except httpx.TimeoutException as e:
+                if unsure and not isinstance(e, (httpx.ConnectTimeout, httpx.PoolTimeout)):
+                    raise GenePatternError(unsure)
                 raise GenePatternError(f"GenePattern at {self.settings.genepattern_url} didn't answer in time. "
                                        "Try again; if it keeps happening, check that the server is up.")
             except httpx.HTTPError as e:
@@ -118,6 +123,8 @@ class GenePatternClient:
                 if isinstance(e, httpx.ConnectError):
                     raise GenePatternError(f"Couldn't connect to GenePattern at {self.settings.genepattern_url}. "
                                            "Check the address, and that you're on the right network or VPN.")
+                if unsure:
+                    raise GenePatternError(unsure)
                 raise GenePatternError(f"The request to GenePattern failed ({type(e).__name__}).")
             log.debug("%s %s -> %s", method, path, r.status_code)
             if r.status_code == 401 and creds is not None and attempt == 1 and await self.auth.refresh():
@@ -126,6 +133,8 @@ class GenePatternClient:
         if r.status_code == 401:
             raise GenePatternError(self.auth.unauthorized_message(creds is not None))
         if r.status_code == 403:
+            if forbidden:
+                raise GenePatternError(forbidden.format(detail=html_to_text(_text(r), 200)))
             raise GenePatternError(f"GenePattern refused this ({path}): your account isn't allowed to do it. "
                                    f"{html_to_text(_text(r), 200)}".strip())
         if r.status_code == 404:
@@ -201,10 +210,10 @@ class GenePatternClient:
 
     async def get_module(self, name_or_lsid: str, not_found: Optional[str] = None) -> dict:
         """One module: name, version, lsid, description, documentation, categories, taskType,
-        file_formats, children (pipelines), eulaInfo, and params: [{name: {attributes, description,
-        choiceInfo?}}]."""
+        file_formats, children (pipelines), eulaInfo, params: [{name: {attributes, description,
+        choiceInfo?}}], and config: {"job.inputParams": [...]}, the server's job options, same format."""
         data = await self.get_json(f"/v1/tasks/{quote(name_or_lsid, safe='')}", not_found=not_found, params={
-            "includeSupportFiles": "false", "includeParamGroups": "false", "includeMemorySettings": "false"})
+            "includeSupportFiles": "false", "includeParamGroups": "false", "includeMemorySettings": "true"})
         if not isinstance(data, dict) or not isinstance(data.get("params"), list):
             raise GenePatternError(f"GenePattern sent an unexpected description of {name_or_lsid}.")
         return data
@@ -248,6 +257,40 @@ class GenePatternClient:
         if not isinstance(data, dict):
             raise GenePatternError(f"GenePattern sent an unexpected status for job {job_id}.")
         return data
+
+    async def submit_job(self, lsid: str, params: List[dict], tags: List[str]) -> str:
+        """Start a job: params are [{name, values: [str]}]; GenePattern fills defaults for the rest.
+        Returns the job ID."""
+        body = {"lsid": lsid, "params": params}
+        if tags:
+            body["tags"] = tags
+        r = await self.request("POST", "/v1/jobs", json=body,
+                               forbidden="GenePattern didn't start the job: {detail} (whoami shows your running "
+                                         "jobs, job limit and disk use)",
+                               unsure="No answer came back from GenePattern, so the job may or may not have started. "
+                                      "Check list_jobs for it before running it again, so it doesn't run twice.")
+        try:
+            job_id = r.json()["jobId"]
+        except (ValueError, KeyError, TypeError):
+            raise GenePatternError("GenePattern didn't say which job it started; list_jobs shows your newest jobs.")
+        return str(job_id)
+
+    async def terminate_job(self, job_id: str) -> str:
+        r = await self.request("DELETE", f"/v1/jobs/{quote(job_id, safe='')}/terminate", accept="*/*",
+                               not_found=_no_job(job_id))
+        return html_to_text(r.text, 200)
+
+    async def file_exists(self, url: str) -> bool:
+        """Whether a file on the configured server (a URL under it) exists, by reading its first byte."""
+        if not url.startswith(self.settings.genepattern_url + "/"):
+            raise ValueError("only files on the configured server are checked")
+        try:
+            await self.request("GET", url, accept="*/*", max_bytes=1, not_found="missing")
+        except GenePatternError as e:
+            if str(e) == "missing":
+                return False
+            raise
+        return True
 
     async def read_job_file(self, job_id: str, path: str, max_bytes: int) -> FileContent:
         """The start of a job's result file. The URL is built from the configured server, never taken
