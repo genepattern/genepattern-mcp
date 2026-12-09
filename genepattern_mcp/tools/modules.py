@@ -62,6 +62,9 @@ class ModuleDescription(BaseModel):
     categories: List[str] = Field(default_factory=list)
     output_formats: List[str] = Field(default_factory=list)
     parameters: List[Parameter]
+    job_options: List[Parameter] = Field(
+        default_factory=list, description="the server's job options (e.g. job.memory, job.cpuCount, job.queue); "
+        "run_module accepts them like parameters; leave them out for the server's defaults")
     pipeline_steps: Optional[List[PipelineStep]] = None
     license_required: bool = Field(
         False, description="the user must accept the module's license in the GenePattern web UI before running it")
@@ -161,6 +164,29 @@ def _version(lsid: str) -> Optional[str]:
     return parts[5] if len(parts) >= 6 and parts[5] else None
 
 
+def job_option_entries(data: dict) -> List[dict]:
+    """The server's job options for this module (config.job.inputParams), in the params format."""
+    entries = ((data.get("config") or {}).get("job.inputParams")) or []
+    return [e for e in entries if isinstance(e, dict) and e]
+
+
+async def load_module(gp: GenePatternClient, name: str) -> dict:
+    """A module's description from GenePattern, by name (any case) or LSID, with a did-you-mean on a typo."""
+    name = name.strip()
+    suggestion = ""
+    if ":" not in name:
+        names = [m.get("name") or "" for m in await gp.list_modules()]
+        exact = [n for n in names if n.lower() == name.lower()]
+        if exact:
+            name = exact[0]
+        else:
+            close = difflib.get_close_matches(name, names, n=3, cutoff=0.6)
+            if close:
+                suggestion = " Did you mean " + " or ".join(close) + "?"
+    return await gp.get_module(name, not_found=f"There's no module {name} on this GenePattern server that "
+                               f"you can run.{suggestion} find_modules searches by keyword.")
+
+
 def module_link(gp: GenePatternClient, lsid_or_name: str) -> str:
     return f"{gp.settings.genepattern_url}/pages/index.jsf?lsid={quote(lsid_or_name, safe='')}"
 
@@ -197,19 +223,7 @@ def register(registry, gp: GenePatternClient):
         whether a license must first be accepted in the web UI, and, for pipelines, the steps. `name` is
         the module name (as find_modules gives it) or its LSID. With include_docs, also the module's
         documentation as text, which can be long; ask for it only when the parameters aren't enough."""
-        name = name.strip()
-        suggestion = ""
-        if ":" not in name:
-            names = [m.get("name") or "" for m in await gp.list_modules()]
-            exact = [n for n in names if n.lower() == name.lower()]
-            if exact:
-                name = exact[0]
-            else:
-                close = difflib.get_close_matches(name, names, n=3, cutoff=0.6)
-                if close:
-                    suggestion = " Did you mean " + " or ".join(close) + "?"
-        data = await gp.get_module(name, not_found=f"There's no module {name} on this GenePattern server that "
-                                   f"you can run.{suggestion} find_modules searches by keyword.")
+        data = await load_module(gp, name)
         lsid = data.get("lsid") or name
         eula = data.get("eulaInfo") or {}
         steps = None
@@ -225,6 +239,7 @@ def register(registry, gp: GenePatternClient):
             categories=data.get("categories") or [],
             output_formats=[f for f in (data.get("file_formats") or "").split(";") if f],
             parameters=[_parameter(p) for p in data["params"] if isinstance(p, dict) and p],
+            job_options=[_parameter(p) for p in job_option_entries(data)],
             pipeline_steps=steps,
             license_required=bool(eula.get("pendingEulas")),
             web_link=module_link(gp, lsid),

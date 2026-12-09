@@ -81,6 +81,12 @@ PREPROCESS = {
         param("extra", "more inputs", optional="on", TYPE="FILE", ptype="java.io.File", num="0+"),
         param("pair", "exactly two files", TYPE="FILE", ptype="java.io.File", num="2"),
     ],
+    "config": {"job.memory.default": "2 Gb", "job.inputParams": [   # the server's job options
+        param("job.memory", "memory for the job", optional="on", default="2 Gb", choice={
+            "choiceAllowCustomValue": "false",
+            "choices": [{"value": "2 Gb", "label": "2 Gb"}, {"value": "8 Gb", "label": "8 Gb"}]}),
+        param("job.queue", "the queue", optional="on"),
+    ]},
 }
 PIPELINE = {"name": "Preprocess.Pipeline", "version": "2", "lsid": "urn:lsid:x:m:00300:2", "description": "",
             "documentation": "", "taskType": "pipeline", "categories": ["pipeline"], "params": [],
@@ -128,6 +134,7 @@ def sixteen_bit_scan():
 SMALL_PNG = image_bytes(Image.new("RGB", (120, 80), (10, 200, 30)), "PNG")
 BIG_IMAGE = big_noisy_image()
 FILES = {
+    "users/alice/data/all_aml.gct": "#1.2\n", "users/alice/data/all_aml.cls": "2 2 1\n",
     "101/out.gct": GCT, "101/stdout.txt": "done\n", "101/stderr.txt": "", "101/broken.png": "\x89PNG\x00",
     "101/big.txt": BIG, "101/sub dir/notes.txt": "in a folder\n", "101/data.zip": "PK\x03\x04",
     "101/plot.png": SMALL_PNG, "101/heatmap.png": image_bytes(BIG_IMAGE, "PNG"),
@@ -161,7 +168,8 @@ JOBS = {
                                ("broken.png", "png"), ("data.zip", "zip"), ("heatmap.png", "png"),
                                ("photo.jpg", "jpg"), ("scan.tif", "tif")],
              inputs=[("input.filename", "https://x/all_aml.gct"), ("floor", "20"), ("extra", "a.gct"),
-                     ("extra", "b.gct"), ("out.gct", "101/out.gct")], tags=["paper"]),   # b444 lists outputs too
+                     ("extra", "b.gct"), ("out.gct", "101/out.gct"), ("pair", "<GenePatternURL>users/alice/a.gct")],
+             tags=["paper"]),   # b444 lists outputs too
     102: job(102, "failed", [("stderr.txt", "txt")]),
     103: job(103, "running"),
     104: job(104, "pending", module="Preprocess.Pipeline", lsid="urn:lsid:x:m:00300:2",
@@ -188,6 +196,10 @@ class FakeGP:
         self.admin = False
         self.tokens = {TOKEN: "alice", TOKEN_BOB: "bob"}   # the tokens GenePattern accepts, and whose they are
         self.status_delay = 0.0  # seconds status.json takes to answer
+        self.submitted = []      # bodies of POST /v1/jobs
+        self.submit_refusal = None   # a 403 message for POST /v1/jobs
+        self.terminated = []
+        self.new_jobs = {}       # jobs started during the test
 
     async def async_handler(self, request: httpx.Request) -> httpx.Response:
         if self.status_delay and request.url.path.endswith("/status.json"):
@@ -204,6 +216,22 @@ class FakeGP:
         path, q = unquote(url.path), parse_qs(url.query)
         if path == "/gp/rest/v1/config/user":
             return httpx.Response(200, json={"result": me})
+        if request.method == "POST" and path == "/gp/rest/v1/jobs":
+            if self.submit_refusal:
+                return httpx.Response(403, text=self.submit_refusal)
+            body = json.loads(request.content)
+            self.submitted.append(body)
+            job_id = 500 + len(self.submitted) - 1
+            self.new_jobs[job_id] = job(job_id, "running", owner=me)
+            return httpx.Response(201, json={"jobId": str(job_id), "jobUri": f"{GP}/rest/v1/jobs/{job_id}"})
+        if request.method == "DELETE" and path.endswith("/terminate"):
+            self.terminated.append(int(path.split("/")[5]))
+            return httpx.Response(200, text="Terminated Job: " + path.split("/")[5])
+        if path.startswith("/gp/users/"):
+            key = path[len("/gp/"):]
+            if key not in FILES:
+                return httpx.Response(404, text="<html>no such file</html>", headers={"Content-Type": "text/html"})
+            return httpx.Response(200, content=FILES[key].encode(), headers={"Content-Type": "text/plain"})
         if path == "/gp/rest/v1/config/admin":
             return httpx.Response(200, json={"result": self.admin})
         if path == "/gp/rest/v1/tasks/all.json":
@@ -230,7 +258,7 @@ class FakeGP:
                                              "nav": {"page": page, "numPages": pages, "numItems": len(items)}})
         parts = path.split("/")
         if path.startswith("/gp/rest/v1/jobs/") and parts[5].isdigit():
-            j = JOBS.get(int(parts[5]))
+            j = JOBS.get(int(parts[5])) or self.new_jobs.get(int(parts[5]))
             if j is None:
                 return httpx.Response(404, text="job not found")
             if j["userId"] != me and not self.admin:
@@ -347,6 +375,10 @@ class ToolTests(unittest.TestCase):
         self.assertFalse(p["input.filename"]["multiple"])
         self.assertTrue(p["extra"]["multiple"])
         self.assertTrue(p["pair"]["multiple"])         # numValues 2: a fixed count over one
+        opts = {x["name"]: x for x in r["job_options"]}
+        self.assertEqual(opts["job.memory"]["default"], "2 Gb")
+        self.assertEqual([c["value"] for c in opts["job.memory"]["choices"]], ["2 Gb", "8 Gb"])
+        self.assertFalse(opts["job.memory"]["required"])
         self.assertFalse(p["extra"]["required"])
         self.assertEqual(p["floor"]["type"], "integer")
         self.assertEqual(p["floor"]["default"], "20")
@@ -450,6 +482,7 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(r["inputs"]["extra"], ["a.gct", "b.gct"])
         self.assertEqual(r["inputs"]["floor"], "20")
         self.assertNotIn("out.gct", r["inputs"])
+        self.assertEqual(r["inputs"]["pair"], GP + "/users/alice/a.gct")   # GenePattern's placeholder expanded
         names = [o["name"] for o in r["outputs"]]
         self.assertIn("gp_execution_log.txt", names)
         out = {o["name"]: o for o in r["outputs"]}
@@ -700,7 +733,7 @@ class ToolTests(unittest.TestCase):
     def test_read_only_mode_keeps_these_tools(self):
         server = create_server(Settings(genepattern_url=GP, token=TOKEN, read_only=True))
         self.assertEqual(set(server.tool_kinds), {"whoami", "find_modules", "describe_module", "list_jobs",
-                                                  "get_job", "read_job_output"})
+                                                  "get_job", "read_job_output"})   # no run_module, cancel_job
 
 
 if __name__ == "__main__":
