@@ -68,12 +68,9 @@ class _Param:
 
 
 def _values(v) -> List[str]:
+    """The values as strings, exactly as given (text can mean its spaces); None and "" mean no value."""
     vs = v if isinstance(v, list) else [v]
-    out = []
-    for x in vs:
-        if x is None:
-            continue
-        out.append(("true" if x else "false") if isinstance(x, bool) else str(x).strip())
+    out = [("true" if x else "false") if isinstance(x, bool) else str(x) for x in vs if x is not None]
     return [x for x in out if x != ""]
 
 
@@ -82,8 +79,8 @@ def _choose(p: _Param, value: str, warnings: List[str]) -> Optional[str]:
     values = [str(c.get("value", "")) for c in p.choices]
     if value in values:
         return value
-    for c in p.choices:   # the label the web UI shows, or the value in another case
-        if value.lower() in (str(c.get("label", "")).lower(), str(c.get("value", "")).lower()):
+    for c in p.choices:   # the label the web UI shows, or the value in another case or with spaces around it
+        if value.strip().lower() in (str(c.get("label", "")).lower(), str(c.get("value", "")).lower()):
             warnings.append(f"{p.name}: used {c.get('value')!r} for {value!r}.")
             return str(c.get("value", ""))
     return None
@@ -104,6 +101,7 @@ async def _file_url(gp: GenePatternClient, p: _Param, value: str, errors: List[s
     """A file input as GenePattern expects it: a URL. Accepts a URL, `job:<id>/<file>` for an earlier job's
     output, or a path in the user's Files tab. Files on this server are checked to exist."""
     base = gp.settings.genepattern_url
+    value = value.strip()
     if re.match(r"^(https?|ftp)://", value, re.I):
         url = value
     elif value.lower().startswith("job:"):
@@ -197,7 +195,13 @@ def register(registry, gp: GenePatternClient):
                                             "GenePattern may refuse it.")
                     else:
                         v = chosen
-                if p.type == "file" and not (p.choices and v in [str(c.get("value")) for c in p.choices]):
+                if p.type == "file" and p.choices and v in [str(c.get("value")) for c in p.choices]:
+                    # a listed file: sent as it is, but one on this server must still be there
+                    base = gp.settings.genepattern_url
+                    if v.startswith(base + "/") and not await gp.file_exists(v):
+                        errors.append(f"{p.name}: the listed file {v} is no longer on the server; "
+                                      "ask the GenePattern administrator, or choose another.")
+                elif p.type == "file":
                     v = await _file_url(gp, p, v, errors, warnings)
                 elif p.type in ("integer", "number"):
                     w = _number_warning(p, v)
@@ -220,12 +224,12 @@ def register(registry, gp: GenePatternClient):
         result.submitted, result.job_id = True, int(job_id)
         result.web_link = f"{gp.settings.genepattern_url}/pages/index.jsf?jobid={job_id}"
         wait_seconds = max(0, min(wait_seconds, MAX_WAIT_SECONDS))
-        if wait_seconds:
-            await _wait(gp, job_id, wait_seconds, ctx)
-        try:
+        try:   # the job has started: from here on, problems are warnings, so its ID is never lost
+            if wait_seconds:
+                await _wait(gp, job_id, wait_seconds, ctx)
             result.status = job_state(await gp.job_status(job_id))
         except GenePatternError as e:
-            result.warnings.append(f"Started, but couldn't read the job's status: {e}")
+            result.warnings.append(f"Started, but couldn't read the job's status: {e} get_job {job_id} checks it.")
         return result
 
     async def cancel_job(job_id: int) -> CancelResult:

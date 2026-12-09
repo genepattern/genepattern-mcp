@@ -9,7 +9,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import test_tools  # noqa: E402  (as a module, so its tests aren't collected again here)
-from test_tools import GP, LSID, TOKEN, FakeGP  # noqa: E402
+from test_tools import GP, LSID, PREPROCESS, TOKEN, FakeGP  # noqa: E402
 
 from genepattern_mcp.settings import Settings  # noqa: E402
 from genepattern_mcp.tools import jobs as jobs_module  # noqa: E402
@@ -123,6 +123,42 @@ class RunTests(unittest.TestCase):
         self.fake._job = finishing
         r = self.run_module(GOOD, wait_seconds=10)
         self.assertEqual(r["status"], "finished")
+
+    def test_text_is_sent_as_given_but_references_are_tidied(self):
+        r = self.run_module({**GOOD, "input.filename": "  data/all_aml.gct ", "threshold.and.filter": " yes ",
+                             "job.queue": "  my queue "}, check_only=True)
+        self.assertEqual(r["inputs"]["job.queue"], ["  my queue "])      # text keeps its spaces
+        self.assertEqual(r["inputs"]["input.filename"], [GP + "/users/alice/data/all_aml.gct"])
+        self.assertEqual(r["inputs"]["threshold.and.filter"], ["1"])
+
+    def test_listed_files_on_this_server_must_still_be_there(self):
+        annotation = next(e["annotation"] for e in PREPROCESS["params"] if "annotation" in e)
+        choices = annotation["choiceInfo"]["choices"]
+        saved = list(choices)
+        self.addCleanup(lambda: choices.__setitem__(slice(None), saved))
+        here, gone = GP + "/users/alice/data/all_aml.gct", GP + "/users/shared/gtf/old.gtf"
+        choices += [{"value": here, "label": "here"}, {"value": gone, "label": "gone"}]
+        r = self.run_module({**GOOD, "annotation": here}, check_only=True)
+        self.assertEqual(r["inputs"]["annotation"], [here])
+        text = self.run_module({**GOOD, "annotation": gone}, check_only=True)
+        self.assertIn(f"annotation: the listed file {gone} is no longer on the server", text)
+        r = self.run_module({**GOOD, "annotation": "https://data.example.org/gtf/g3.gtf"}, check_only=True)
+        self.assertEqual(r["inputs"]["annotation"], ["https://data.example.org/gtf/g3.gtf"])   # not fetched
+        self.assertFalse(any("data.example.org" in u for _, u, _ in self.fake.seen))
+
+    def test_no_answer_to_the_submission_says_to_check_before_retrying(self):
+        self.fake.submit_timeout = True
+        text = self.run_module(GOOD)
+        self.assertIn("may or may not have started", text)
+        self.assertIn("Check list_jobs", text)
+        self.assertNotIn("Try again", text)
+        self.assertEqual(len(self.fake.submitted), 1)      # sent once, not retried
+
+    def test_a_failing_status_check_keeps_the_job_id(self):
+        self.fake.status_error = True
+        r = self.run_module(GOOD, wait_seconds=5)
+        self.assertEqual((r["submitted"], r["job_id"], r["status"]), (True, 500, None))
+        self.assertTrue(any("couldn't read the job's status" in w and "get_job 500" in w for w in r["warnings"]))
 
     def test_read_only_mode_has_no_run_or_cancel(self):
         text = self.call("run_module", {"name": "PreprocessDataset", "inputs": {}},

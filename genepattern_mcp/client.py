@@ -88,14 +88,16 @@ class GenePatternClient:
 
     async def request(self, method: str, path: str, *, accept: str = "application/json",
                       max_bytes: Optional[int] = None, not_found: Optional[str] = None,
-                      forbidden: Optional[str] = None, **kwargs) -> httpx.Response:
+                      forbidden: Optional[str] = None, unsure: Optional[str] = None, **kwargs) -> httpx.Response:
         """Send an authenticated request; returns the response, or raises GenePatternError.
 
         path is under /rest unless it's a full URL (only ever one built from settings.genepattern_url).
         With max_bytes, reads at most that much of the body into response.partial = (bytes, complete).
         not_found replaces the message for a 404. params may be an async function returning the query
         parameters, called for each attempt, so values that depend on the account (the user ID) are
-        rebuilt when a refresh after a 401 brings different credentials."""
+        rebuilt when a refresh after a 401 brings different credentials. unsure replaces the message when
+        the request may have reached GenePattern but no answer came back (a read timeout, a dropped
+        connection): for requests that mustn't simply be retried, such as starting a job."""
         params_fn = kwargs.pop("params") if callable(kwargs.get("params")) else None
         for attempt in (1, 2):
             if params_fn is not None:
@@ -107,7 +109,9 @@ class GenePatternClient:
                     r = await self._http.request(method, path, headers=headers, **kwargs)
                 else:
                     r = await self._send_capped(method, path, headers, max_bytes, **kwargs)
-            except httpx.TimeoutException:
+            except httpx.TimeoutException as e:
+                if unsure and not isinstance(e, (httpx.ConnectTimeout, httpx.PoolTimeout)):
+                    raise GenePatternError(unsure)
                 raise GenePatternError(f"GenePattern at {self.settings.genepattern_url} didn't answer in time. "
                                        "Try again; if it keeps happening, check that the server is up.")
             except httpx.HTTPError as e:
@@ -119,6 +123,8 @@ class GenePatternClient:
                 if isinstance(e, httpx.ConnectError):
                     raise GenePatternError(f"Couldn't connect to GenePattern at {self.settings.genepattern_url}. "
                                            "Check the address, and that you're on the right network or VPN.")
+                if unsure:
+                    raise GenePatternError(unsure)
                 raise GenePatternError(f"The request to GenePattern failed ({type(e).__name__}).")
             log.debug("%s %s -> %s", method, path, r.status_code)
             if r.status_code == 401 and creds is not None and attempt == 1 and await self.auth.refresh():
@@ -260,7 +266,9 @@ class GenePatternClient:
             body["tags"] = tags
         r = await self.request("POST", "/v1/jobs", json=body,
                                forbidden="GenePattern didn't start the job: {detail} (whoami shows your running "
-                                         "jobs, job limit and disk use)")
+                                         "jobs, job limit and disk use)",
+                               unsure="No answer came back from GenePattern, so the job may or may not have started. "
+                                      "Check list_jobs for it before running it again, so it doesn't run twice.")
         try:
             job_id = r.json()["jobId"]
         except (ValueError, KeyError, TypeError):

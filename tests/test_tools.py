@@ -199,6 +199,8 @@ class FakeGP:
         self.submitted = []      # bodies of POST /v1/jobs
         self.submit_refusal = None   # a 403 message for POST /v1/jobs
         self.terminated = []
+        self.submit_timeout = False  # the job starts, but the answer never arrives
+        self.status_error = False    # status.json fails
         self.new_jobs = {}       # jobs started during the test
 
     async def async_handler(self, request: httpx.Request) -> httpx.Response:
@@ -223,6 +225,8 @@ class FakeGP:
             self.submitted.append(body)
             job_id = 500 + len(self.submitted) - 1
             self.new_jobs[job_id] = job(job_id, "running", owner=me)
+            if self.submit_timeout:
+                raise httpx.ReadTimeout("no answer", request=request)
             return httpx.Response(201, json={"jobId": str(job_id), "jobUri": f"{GP}/rest/v1/jobs/{job_id}"})
         if request.method == "DELETE" and path.endswith("/terminate"):
             self.terminated.append(int(path.split("/")[5]))
@@ -264,6 +268,8 @@ class FakeGP:
             if j["userId"] != me and not self.admin:
                 return httpx.Response(403, text="User does not have permission to view job")
             if path.endswith("/status.json"):
+                if self.status_error:
+                    return httpx.Response(500, text="database unavailable")
                 self.status_calls += 1
                 if self.finish_after and self.status_calls >= self.finish_after:
                     self.running.discard(int(parts[5]))
