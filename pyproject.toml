@@ -15,6 +15,7 @@ dependencies = [
     "httpx>=0.28,<1",
     "pydantic>=2.7,<3",
     "requests>=2.31,<3",     # the browser login's token exchange
+    "pillow>=10.4",          # scaling down large result images for read_job_output
 ]
 
 [project.optional-dependencies]

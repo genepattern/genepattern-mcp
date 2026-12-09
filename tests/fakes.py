@@ -60,7 +60,10 @@ def fake_keyring_module(tmp):
 def fake_store(tmp, account, service, token):
     """Put a token where fake_security (macOS) or fake_keyring_module (elsewhere) will find it."""
     path = os.path.join(tmp, "security-store.json" if sys.platform == "darwin" else "keyring.json")
-    data = json.load(open(path)) if os.path.exists(path) else {}
+    data = {}
+    if os.path.exists(path):
+        with open(path) as f:
+            data = json.load(f)
     data[f"{account}/{service}" if sys.platform == "darwin" else f"{service}/{account}"] = token
     with open(path, "w") as f:
         json.dump(data, f)
