@@ -6,11 +6,12 @@ import getpass
 import os
 import shlex
 import ssl
-from typing import Literal, Optional
+from typing import Literal, Optional, Tuple
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
+from .folders import default_file
 from .keychain import default_keychain_name
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
@@ -25,6 +26,11 @@ class Settings(BaseModel):
     keychain_account: str = Field(default_factory=getpass.getuser)
     ca_bundle: Optional[str] = Field(None, description="CA certificate file for a server with an internal CA")
     read_only: bool = False
+    local_dirs: Tuple[str, ...] = Field((), description="folders on this computer whose files upload_local_file "
+                                                        "may send to the Files tab (--local-dir)")
+    folders_file: Optional[str] = Field(default_factory=default_file,
+                                        description="more such folders, saved by `genepattern-mcp folders add` and "
+                                                    "re-read on every use; None: only --local-dir")
     log_level: LogLevel = "WARNING"
     connect_timeout: float = 10.0
     read_timeout: float = 60.0
@@ -47,6 +53,25 @@ class Settings(BaseModel):
             if not os.path.isfile(v):
                 raise ValueError(f"the CA certificate file {v} doesn't exist")
         return v
+
+    @field_validator("local_dirs")
+    @classmethod
+    def _check_local_dirs(cls, v):
+        dirs = []
+        for d in v:
+            real = os.path.realpath(os.path.expanduser(d.strip()))
+            if not os.path.isdir(real):
+                raise ValueError(f"the --local-dir folder {d} doesn't exist")
+            if real == os.path.dirname(real):
+                raise ValueError("--local-dir can't be the whole disk; give the folders you keep data in")
+            if real not in dirs:
+                dirs.append(real)
+        return tuple(dirs)
+
+    def upload_folders(self):
+        """(folders, notes): the folders upload_local_file may send from now, --local-dir ones first."""
+        from .folders import allowed
+        return allowed(self.local_dirs, self.folders_file)
 
     @property
     def keychain_entry(self) -> str:

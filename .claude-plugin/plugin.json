@@ -1,6 +1,6 @@
 {
   "name": "genepattern",
-  "version": "2.0.0b1",
+  "version": "2.0.0b2",
   "description": "A skill that teaches Claude to run GenePattern analyses well with the genepattern MCP tools: finding modules, agreeing inputs with the user, following jobs and explaining results and failures. The MCP server itself is set up separately (see README).",
   "author": { "name": "GenePattern", "url": "https://www.genepattern.org" },
   "homepage": "https://github.com/genepattern/genepattern-mcp",

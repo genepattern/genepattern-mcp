@@ -211,14 +211,15 @@ class ServerTests(unittest.TestCase):
     def test_tools_and_annotations(self):
         tools, _, _ = self.session(*self.gp_args())
         self.assertEqual(set(tools), {"whoami", "find_modules", "describe_module", "list_jobs", "get_job",
-                                      "read_job_output", "run_module", "cancel_job"})
+                                      "read_job_output", "run_module", "cancel_job", "upload_local_file"})
         for name, tool in tools.items():
             self.assertIsNotNone(tool.annotations, name)
             self.assertIsNotNone(tool.annotations.readOnlyHint, name)
             self.assertIsNotNone(tool.outputSchema, name)   # structured results
         for name in tools:   # none reaches outside GenePattern
             self.assertFalse(tools[name].annotations.openWorldHint, name)
-            self.assertEqual(tools[name].annotations.readOnlyHint, name not in ("run_module", "cancel_job"), name)
+            self.assertEqual(tools[name].annotations.readOnlyHint, name not in ("run_module", "cancel_job",
+                                                                                    "upload_local_file"), name)
         self.assertFalse(tools["run_module"].annotations.destructiveHint)
         self.assertTrue(tools["cancel_job"].annotations.destructiveHint)
         self.assertNotIn("ctx", tools["get_job"].inputSchema["properties"])
@@ -409,14 +410,22 @@ class ServerTests(unittest.TestCase):
 
     def test_settings_from_environment(self):
         s = settings_from(Namespace(genepattern=None, keychain_name=None, account=None, ca_bundle=None,
-                                    read_only=False, log_level=None),
+                                    read_only=False, log_level=None, local_dir=None),
                           {"GENEPATTERN_URL": "https://gp.example.org/gp/", "GENEPATTERN_KEY": "k",
-                           "GENEPATTERN_READ_ONLY": "true", "GENEPATTERN_KEYCHAIN_NAME": "genepattern-mine"})
+                           "GENEPATTERN_READ_ONLY": "true", "GENEPATTERN_KEYCHAIN_NAME": "genepattern-mine",
+                           "GENEPATTERN_LOCAL_DIR": os.pathsep.join([ROOT, "", os.path.join(ROOT, "tests")])})
         self.assertEqual(s.genepattern_url, "https://gp.example.org/gp")
         self.assertEqual(s.token.get_secret_value(), "k")
         self.assertNotIn("'k'", repr(s))                  # the token isn't shown in reprs
         self.assertTrue(s.read_only)
         self.assertEqual(s.keychain_entry, "genepattern-mine")
+        self.assertEqual(s.local_dirs, (os.path.realpath(ROOT), os.path.realpath(os.path.join(ROOT, "tests"))))
+        s = settings_from(serve_parser().parse_args(["--genepattern", self.gp_url, "--local-dir", ROOT]),
+                          {"GENEPATTERN_LOCAL_DIR": "/nonexistent"})    # the option wins over the environment
+        self.assertEqual(s.local_dirs, (os.path.realpath(ROOT),))
+        with self.assertRaises(SystemExit) as e:
+            settings_from(serve_parser().parse_args(["--genepattern", self.gp_url, "--local-dir", "/nonexistent"]), {})
+        self.assertIn("--local-dir folder /nonexistent doesn't exist", str(e.exception))
 
     # ---- the command line
 

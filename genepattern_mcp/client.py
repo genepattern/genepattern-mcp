@@ -88,7 +88,8 @@ class GenePatternClient:
 
     async def request(self, method: str, path: str, *, accept: str = "application/json",
                       max_bytes: Optional[int] = None, not_found: Optional[str] = None,
-                      forbidden: Optional[str] = None, unsure: Optional[str] = None, **kwargs) -> httpx.Response:
+                      forbidden: Optional[str] = None, unsure: Optional[str] = None,
+                      headers: Optional[Dict[str, str]] = None, **kwargs) -> httpx.Response:
         """Send an authenticated request; returns the response, or raises GenePatternError.
 
         path is under /rest unless it's a full URL (only ever one built from settings.genepattern_url).
@@ -97,13 +98,16 @@ class GenePatternClient:
         parameters, called for each attempt, so values that depend on the account (the user ID) are
         rebuilt when a refresh after a 401 brings different credentials. unsure replaces the message when
         the request may have reached GenePattern but no answer came back (a read timeout, a dropped
-        connection): for requests that mustn't simply be retried, such as starting a job."""
+        connection): for requests that mustn't simply be retried, such as starting a job. headers are
+        sent too (never Authorization, which comes from the login); a content body sent with them must be
+        re-iterable, since a 401 sends it again with a new login."""
+        extra = {k: v for k, v in (headers or {}).items() if k.lower() != "authorization"}
         params_fn = kwargs.pop("params") if callable(kwargs.get("params")) else None
         for attempt in (1, 2):
             if params_fn is not None:
                 kwargs["params"] = await params_fn()
             creds = await self.auth.credentials()
-            headers = {"Accept": accept, **(creds.headers() if creds else {})}
+            headers = {**extra, "Accept": accept, **(creds.headers() if creds else {})}
             try:
                 if max_bytes is None:
                     r = await self._http.request(method, path, headers=headers, **kwargs)
@@ -291,6 +295,20 @@ class GenePatternClient:
                 return False
             raise
         return True
+
+    def user_file_url(self, user: str, path: str) -> str:
+        """The URL of a file in the user's Files tab, on the configured server."""
+        return f"{self.settings.genepattern_url}/users/{quote(user, safe='')}/{quote(path.lstrip('/'), safe='/')}"
+
+    async def upload_user_file(self, path: str, body: Any, size: int) -> None:
+        """Write a file into the user's Files tab at path (PUT /rest/v1/data/upload/<path>). GenePattern
+        overwrites an existing file there, and deletes it if the upload fails, so callers check first.
+        body is a re-iterable async byte stream of exactly size bytes."""
+        await self.request("PUT", f"/v1/data/upload/{quote(path, safe='/')}", accept="*/*", content=body,
+                           headers={"Content-Length": str(size), "Content-Type": "application/octet-stream"},
+                           forbidden="GenePattern refused the upload: {detail}",
+                           unsure=f"No answer came back from GenePattern, so the upload of {path} may not have "
+                                  "finished. Check the file in the GenePattern Files tab before using it.")
 
     async def read_job_file(self, job_id: str, path: str, max_bytes: int) -> FileContent:
         """The start of a job's result file. The URL is built from the configured server, never taken
