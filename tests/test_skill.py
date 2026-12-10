@@ -108,6 +108,19 @@ class SkillTests(unittest.TestCase):
         # whitespace only: Python 3.13 and later remove docstrings' indentation, earlier versions don't
         self.assertEqual(squeeze(saved), squeeze(current), "regenerate _tools.json (see evals/README.md)")
 
+    def test_versions_agree(self):
+        """The package, the plugin and its marketplace entry carry the same version."""
+        import json
+        import tomllib
+        from genepattern_mcp import __version__
+        with open(os.path.join(ROOT, "pyproject.toml"), "rb") as f:
+            package = tomllib.load(f)["project"]["version"]
+        with open(os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+            plugin = json.load(f)["version"]
+        with open(os.path.join(ROOT, ".claude-plugin", "marketplace.json"), encoding="utf-8") as f:
+            listed = [p["version"] for p in json.load(f)["plugins"] if p["name"] == "genepattern"]
+        self.assertEqual({package, __version__, plugin, *listed}, {package})
+
     def test_links_to_references_exist(self):
         for path in re.findall(r"\]\((references/[^)]+)\)", self.text):
             self.assertTrue(os.path.isfile(os.path.join(SKILL, path)), path)

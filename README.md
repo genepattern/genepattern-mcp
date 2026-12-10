@@ -1,369 +1,248 @@
 <h1 align="center">GenePattern MCP Server</h1>
 
 <div align="center">
-  <em>Bridge any AI coding assistant directly to GenePattern — run bioinformatics modules, manage cloud jobs, and stream results, all through natural language.</em>
+  <em>Let an AI assistant find, run and explain GenePattern analyses, as you, on your GenePattern server.</em>
 
 [![Python](https://img.shields.io/badge/python-3.11--3.14-blue?logo=python&logoColor=white)](https://www.python.org/)
 [![License: BSD-3](https://img.shields.io/badge/license-BSD--3--Clause-green)](LICENSE)
-[![Powered by GenePattern](https://img.shields.io/badge/Powered%20by-GenePattern-blueviolet)](https://genepattern.ucsd.edu/)
+[![Powered by GenePattern](https://img.shields.io/badge/Powered%20by-GenePattern-blueviolet)](https://www.genepattern.org/)
 
 </div>
 
-> **This is the `2.0` development branch.** genepattern-mcp 2.0 is being built here and is not
-> ready for use: most tools aren't written yet. For the current release, use the `main` branch;
-> GenePattern Copilot uses the `1.x` branch. Until 2.0 is released, the instructions below describe `main`.
+> **2.0.0b1 is a beta.** It replaces 1.x's 50-odd tools with eight task-level tools, a browser
+> sign-in and a skill. If you use 1.x, read [Upgrading from 1.x](#upgrading-from-1x) first;
+> GenePattern Copilot stays on the `1.x` branch.
 
 ---
 
-## Why GenePattern MCP?
+## What it does
 
-Modern AI assistants are extraordinarily good at reasoning — but they can't run a gene expression pipeline or execute bioinformatics on their own. We built GenePattern MCP to close that gap.
+genepattern-mcp is a [Model Context Protocol](https://modelcontextprotocol.io) server. It runs on your
+own computer, signs in to a GenePattern server as you, and gives an AI assistant such as Claude Code or
+Claude Desktop eight tools:
 
-By implementing the [Model Context Protocol (MCP)](https://modelcontextprotocol.io), this server exposes the full GenePattern REST API as a set of structured, type-safe tools that any MCP-compatible AI client (Claude, Cursor, GitHub Copilot, and more) can call directly. The result: your AI assistant can now:
+| Tool | What it does | Kind |
+|---|---|---|
+| `whoami` | Who you're signed in as, the server and its version, your running jobs and job limit, disk use and quota, and any notice from the server | read |
+| `find_modules` | Search the modules and pipelines you can run, by words, category or tag | read |
+| `describe_module` | A module's parameters (types, defaults, allowed values, file formats), its job options, whether it needs a license accepted, a pipeline's steps, and optionally its documentation | read |
+| `run_module` | Start a module or pipeline. File inputs can be a URL, a file in your Files tab, or an earlier job's output (`job:123/out.gct`). Checks the inputs first and refuses only what would certainly fail; `check_only` shows what would be sent without starting anything | write |
+| `list_jobs` | Your jobs, newest first, by status, module or tag (admins: another user's, or everyone's) | read |
+| `get_job` | A job's status and results: the inputs used, the output files with links, previews of small text files, the end of `stderr.txt` for a failed job, and a pipeline's steps. Can wait for a job up to 50 seconds | read |
+| `read_job_output` | Read a result file a window at a time; plots and other images come back as images the assistant can look at (scaled down as a whole when large) | read |
+| `cancel_job` | Stop a pending or running job | destructive |
 
-- 🧬 **Search, inspect, and execute** hundreds of peer-reviewed genomic analysis modules
-- 🤖 **Chain bioinformatic tasks** into multi-step AI-driven workflows — no manual API calls required
-- ☁️ **Use any GenePattern server** you have an account on, including your institution's own
-- 📊 **Guarantee reproducibility** — every job is tracked by LSID and stored with full provenance
+You can ask, for example:
 
-> From raw expression data to publication-ready insights — powered by a conversation.
+> *"Find a GenePattern module that filters and log-transforms expression data, and run it on
+> data/all_aml.gct."*
+>
+> *"Why did my job 655 fail?"*
+>
+> *"What did job 640 produce? Show me the heat map."*
 
----
-
-## Feature Highlights
-
-| Feature | Description |
-|---|---|
-| 🧬 **Genomic Integration** | Access 200+ curated modules: differential expression, pathway analysis, single-cell, proteomics, and more |
-| 🤖 **AI/ML Workflows** | Let your LLM orchestrate multi-step pipelines end-to-end via natural language prompts |
-| ☁️ **Server-side compute** | Jobs run on the GenePattern server and its cluster — no local compute needed |
-| 📊 **Reproducible Science** | Every module is versioned by LSID; every job is logged and retrievable |
-| 🔌 **Multi-Transport** | `stdio` for local clients, `streamable-http` / `SSE` for remote or containerized deployments |
-| 🔐 **Flexible Auth** | Pluggable `AuthHandler` system — env-var token, HTTP Bearer header, or bring your own |
-| 🛡️ **Safety controls** | Every tool is annotated read-only / write / destructive; optional read-only mode; admin-only tools off by default |
-| 🐳 **Docker-Ready** | Official image at `genepattern/mcp`; set `GENEPATTERN_URL` and run |
-
----
-
-## Prerequisites
-
-- **Python 3.11 – 3.14**
-- The URL of your GenePattern server (including `/gp`)
-- A **GenePattern API token** (see [Get a Token](#get-a-genepattern-token) below)
-- `pip` or `uv`
+The assistant shows you the module and inputs it plans to use and starts a job only when you agree.
 
 ---
 
-## Installation
+## Requirements
 
-**With pip:**
-```bash
-pip install -r requirements.txt
-```
-
-**With uv:**
-```bash
-uv venv && source .venv/bin/activate
-uv pip install -r requirements.txt
-```
+- macOS, Linux or Windows, with [uv](https://docs.astral.sh/uv/) (it installs a suitable Python, 3.11 to 3.14).
+- An account on a GenePattern server, and its address including `/gp` (e.g. `https://gp.example.org/gp`).
+- For the browser sign-in: GenePattern v3.9_12072026_b442 or later. With an older server, see
+  [Using a token instead](#using-a-token-instead).
 
 ---
 
-## Get a GenePattern Token
-
-You need a Bearer token to authenticate with GenePattern.
-
-**Option A — You already have a token:**
-```bash
-export GENEPATTERN_KEY="YOUR_TOKEN"
-```
-
-**Option B — Generate one with the included helper:**
-```bash
-python get-token.py -s https://YOUR.GENEPATTERN.SERVER/gp -u YOUR_USERNAME
-# Asks for your password (not shown), then prints: export GENEPATTERN_KEY="..."
-
-```
-
-The helper sends the password in the request body, not the URL. Tokens from GenePattern last one day
-and end when the GenePattern server restarts; run the helper again to get a new one.
-
-**Option C — Sign in through the browser (no password needed):**
-```bash
-python -m genepattern_mcp.login --genepattern https://YOUR.GENEPATTERN.SERVER/gp
-# Opens GenePattern's sign-in page; afterwards the token is saved in your keychain. The command
-# prints the entry's name: by default genepattern-<server host name>-<code from the whole address>,
-# e.g. genepattern-gp.example.org-0123456789ab. Choose a simpler one with --keychain-name, e.g.
-# --keychain-name genepattern-myserver. The token is never shown.
-```
-
-This works however your GenePattern server signs users in (its own login page, or a single sign-on
-service such as Okta), so it also suits accounts that have no GenePattern password. It needs
-GenePattern v3.9_12072026_b442 or later. On macOS the token goes into the login keychain; read it
-when starting the MCP server:
-```bash
-export GENEPATTERN_KEY="$(security find-generic-password -a "$USER" -s genepattern-myserver -w)"
-```
-On Linux and Windows, install the `keyring` package first (`pip install keyring`). For a server whose
-certificate comes from an internal CA, add `--ca-bundle /path/to/ca.crt`.
-
----
-
-## Quick Start
-
-### 1. Start the server (local stdio — recommended for AI clients)
-```bash
-export GENEPATTERN_URL="https://YOUR.GENEPATTERN.SERVER/gp"
-export GENEPATTERN_KEY="YOUR_TOKEN"
-python server.py --transport stdio
-```
-
-### 2. Run a bioinformatic analysis via your AI assistant
-
-Once connected, ask your AI assistant something like:
-
-> *"Run PreprocessDataset on `all_aml_test.gct`, threshold at 20/1500, and download the result."*
-
-The MCP server will:
-1. Look up the `PreprocessDataset` module LSID automatically
-2. Submit the job to your GenePattern server
-3. Poll for completion and return the output file paths
-
-### 3. Explore available tools interactively
-```bash
-GENEPATTERN_URL=https://YOUR.GENEPATTERN.SERVER/gp mcp dev server.py
-```
-
----
-
-## Running the Server
-
-The server supports three transport modes via [FastMCP](https://github.com/jlowin/fastmcp).
-
-| Mode | Command |
-|---|---|
-| **stdio** (local AI clients) | `python server.py --transport stdio` |
-| **HTTP** (remote / Docker) | `python server.py --transport streamable-http --host 0.0.0.0 --port 3000` |
-| **SSE** | `python server.py --transport sse --host 0.0.0.0 --port 3000` |
-
-> **Testing with GenePattern Copilot:**
-> ```bash
-> python server.py --transport streamable-http --host 0.0.0.0 --port 3000 \
->     --auth-handler genepattern_mcp._shared.HeaderAuthHandler
-> ```
-
----
-
-## Docker
-
-Pull and run the official image in seconds:
+## 1. Install
 
 ```bash
-docker pull genepattern/mcp
+uv tool install --python 3.12 "git+https://github.com/genepattern/genepattern-mcp@v2.0.0b1"
+genepattern-mcp --version
 ```
 
-**Run in HTTP mode:**
+This puts the `genepattern-mcp` command on your PATH (`uv tool update-shell` adds uv's folder if it
+isn't). On Linux and Windows, install it with `keyring`, where the sign-in keeps its token:
+
 ```bash
-docker run --rm \
-  -e GENEPATTERN_URL=https://YOUR.GENEPATTERN.SERVER/gp \
-  -e GENEPATTERN_KEY=YOUR_TOKEN \
-  -e FASTMCP_TRANSPORT=streamable-http \
-  -e FASTMCP_HOST=0.0.0.0 \
-  -e FASTMCP_PORT=3000 \
-  -p 3000:3000 \
-  genepattern/mcp
+uv tool install --python 3.12 "genepattern-mcp[keyring] @ git+https://github.com/genepattern/genepattern-mcp@v2.0.0b1"
 ```
 
-**Using Authorization header instead of an env token (stateless, multi-user HTTP):**
+To upgrade later, run the same command with the new version's tag and `--force`.
+
+## 2. Sign in
+
 ```bash
-docker run --rm -p 3000:3000 \
-  -e AUTH_HANDLER=genepattern_mcp._shared.HeaderAuthHandler \
-  -e FASTMCP_TRANSPORT=streamable-http \
-  genepattern/mcp
-# Clients send: Authorization: Bearer YOUR_TOKEN
+genepattern-mcp login --genepattern https://gp.example.org/gp --keychain-name genepattern-myserver
 ```
 
-> **Note:** `stdio` transport is impractical inside Docker containers. Use `streamable-http` when containerized.
+Your browser opens GenePattern's sign-in page; sign in as usual (with a password, or through your
+institution's single sign-on). The token goes into your system keychain (on macOS, the login
+keychain) under the name you gave, and is never shown. If the server's certificate comes from an
+internal certificate authority, add `--ca-bundle /path/to/ca.crt`.
 
----
+GenePattern tokens last a day. When yours expires, the assistant tells you to run the same command
+again; the MCP server picks up the new token without restarting.
 
-## Connect from MCP-Enabled Clients
+## 3. Connect your assistant
 
-### Claude Code (VS Code)
+**Claude Code:**
+```bash
+claude mcp add --scope user genepattern -- \
+    genepattern-mcp serve --genepattern https://gp.example.org/gp --keychain-name genepattern-myserver
+```
+Then `/mcp` in Claude Code should list `genepattern` as connected.
 
-**Local stdio (recommended):**
+**Claude Desktop:** in Settings → Developer → Edit Config, add to `claude_desktop_config.json`, with the
+full path that `which genepattern-mcp` prints (Claude Desktop doesn't use your shell's PATH), then
+restart Claude Desktop:
 ```json
 {
   "mcpServers": {
     "genepattern": {
-      "command": "python",
-      "args": ["server.py", "--transport", "stdio"],
-      "env": {
-        "GENEPATTERN_URL": "https://YOUR.GENEPATTERN.SERVER/gp",
-        "GENEPATTERN_KEY": "${env:GENEPATTERN_KEY}"
-      }
+      "command": "/Users/you/.local/bin/genepattern-mcp",
+      "args": ["serve", "--genepattern", "https://gp.example.org/gp",
+               "--keychain-name", "genepattern-myserver"]
     }
   }
 }
 ```
 
-**Remote HTTP server:**
-```json
-{
-  "mcpServers": {
-    "genepattern": {
-      "type": "streamable-http",
-      "url": "http://localhost:3000/mcp",
-      "env": {
-        "GENEPATTERN_URL": "https://YOUR.GENEPATTERN.SERVER/gp",
-        "GENEPATTERN_KEY": "<GP API TOKEN>"
-      }
-    }
-  }
-}
-```
+**Other MCP clients:** run `genepattern-mcp serve --genepattern URL --keychain-name NAME` as a stdio
+server.
 
-### Cursor
+Add `--ca-bundle /path/to/ca.crt` to `serve` as well if you needed it for `login`, and `--read-only`
+for an assistant that should only look (see [Safety](#safety)).
 
-Add via **Cursor Settings → MCP Servers**:
-```json
-{
-  "mcpServers": {
-    "genepattern": {
-      "command": "python",
-      "args": ["server.py", "--transport", "stdio"],
-      "environment": {
-        "GENEPATTERN_URL": "https://YOUR.GENEPATTERN.SERVER/gp",
-        "GENEPATTERN_KEY": "YOUR_TOKEN"
-      }
-    }
-  }
-}
-```
-
-### Other MCP Clients
-- **stdio:** invoke `server.py --transport stdio`
-- **HTTP/SSE:** connect to `http://HOST:PORT` using the appropriate transport
-- **Multi-user HTTP:** set `AUTH_HANDLER=genepattern_mcp._shared.HeaderAuthHandler` and pass `Authorization: Bearer <token>` per request
-
-### The GenePattern skill
+## 4. Add the skill (recommended)
 
 The skill in [`skills/genepattern`](skills/genepattern/SKILL.md) teaches the assistant to use the tools
 well: find the right module, agree the inputs with you before starting a job, follow long jobs without
-waiting on them, and explain results and failures (with notes on GenePattern's file formats). The MCP
-server works without it; the skill adds depth. Add it alongside the MCP server:
+waiting on them, and explain results and failures (with notes on GenePattern's file formats). The tools
+work without it; the skill adds depth.
 
-- **Claude Code:** install it as a plugin from this repository:
+- **Claude Code:** install it as a plugin from this repository, in `claude`:
   ```
-  /plugin install genepattern --marketplace genepattern/genepattern-mcp
+  /plugin marketplace add genepattern/genepattern-mcp#v2.0.0b1
+  /plugin install genepattern@genepattern
   ```
   or copy `skills/genepattern` into `~/.claude/skills/`.
-- **Claude Desktop:** download `genepattern-skill.zip` from the release (or make it with
+- **Claude Desktop:** download `genepattern-skill.zip` from the
+  [release](https://github.com/genepattern/genepattern-mcp/releases) (or make it with
   `cd skills && zip -r ../genepattern-skill.zip genepattern`) and upload it under Customize → Skills.
 
 ---
 
-## Configuration Reference
+## Options
 
-All CLI flags have a corresponding environment variable. Environment variables are applied before CLI arguments.
+`genepattern-mcp serve` (runs the MCP server over stdio):
 
-| Flag | Env Variable | Default | Description |
-|---|---|---|---|
-| `--genepattern`, `-g` | `GENEPATTERN_URL` | *(required)* | GenePattern server URL (include `/gp`) |
-| `--key`, `-k` | `GENEPATTERN_KEY` | `None` | Your GenePattern API Bearer token |
-| `--auth-handler`, `-a` | `AUTH_HANDLER` | `EnvAuthHandler` | Full Python path to an `AuthHandler` class (see below) |
-| `--transport`, `-t` | `FASTMCP_TRANSPORT` | `streamable-http` | Transport protocol: `streamable-http`, `stdio`, or `sse` |
-| `--port`, `-p` | `FASTMCP_PORT` | `3000` | Port to listen on (HTTP/SSE only) |
-| `--host`, `-H` | `FASTMCP_HOST` | `0.0.0.0` | Host interface to bind (HTTP/SSE only) |
-| `--local-files`, `-l` | `LOCAL_FILES_ENABLED` | `True` | Enable local file upload/download tools |
-| `--read-only`, `-r` | `READ_ONLY` | `False` | Offer only tools that change nothing on the server (see [Tool Safety](#tool-safety)) |
-| `--install-module` | `INSTALL_MODULE_ENABLED` | `False` | Offer the admin-only `install_module` tool (stdio only) |
-| `--log-level` | `LOG_LEVEL` | `WARNING` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Logs go to stderr |
-
-### Auth Handlers
-
-| Class | Behavior |
-|---|---|
-| `genepattern_mcp._shared.EnvAuthHandler` | *(default)* Reads `GENEPATTERN_KEY` from environment |
-| `genepattern_mcp._shared.HeaderAuthHandler` | Reads `Authorization: Bearer <token>` from each HTTP request |
-| *custom* | Subclass `AuthHandler` and implement `get_api_key(context)` |
-
-### Local File Tools
-
-When `--local-files` is `False`, the following tools are **disabled**:
-
-- `upload_whole_file`
-- `download_job_results`
-- `upload_file`
-- `upload_job_input_from_body`
-- `upload_job_input_from_form`
-- `upload_job_output`
-
-### Tool Safety
-
-Every tool carries MCP annotations so clients can tell safe calls from risky ones and ask before the risky ones:
-
-| Kind | Annotations | Examples |
+| Option | Environment variable | What it does |
 |---|---|---|
-| read | `readOnlyHint` | `get_all_tasks`, `get_job_status`, `get_task_parameters` |
-| read (web) | `readOnlyHint`, `openWorldHint` | `get_task_documentation` (fetches module docs) |
-| write | adds only, never removes or overwrites | `add_job`, `create_directory`, `copy_file`, `add_job_tag` |
-| destructive | `destructiveHint` | `delete_job`, `delete_jobs`, `delete_file_or_directory`, `move_file`, `rename_file`, `unpin_module`, `terminate_job`, `set_job_permissions`, `upload_file` |
+| `--genepattern`, `-g` | `GENEPATTERN_URL` | The GenePattern server, including `/gp` (required) |
+| `--keychain-name` | `GENEPATTERN_KEYCHAIN_NAME` | The keychain entry `login` stored the token in (default: `genepattern-<server host>-<code>`, as `login` prints) |
+| `--account` | | The keychain account (default: your login name) |
+| `--ca-bundle` | `GENEPATTERN_CA_BUNDLE` (also `REQUESTS_CA_BUNDLE`, `SSL_CERT_FILE`) | CA certificate file, for a server with an internal certificate authority |
+| `--read-only` | `GENEPATTERN_READ_ONLY=true` | Offer only the read tools |
+| `--log-level` | `LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` (default) or `ERROR`; logs go to stderr |
+| | `GENEPATTERN_KEY` | A token to use instead of the keychain (see below) |
 
-With `--read-only True` only the read tools are offered, so the assistant can look at modules, jobs and files
-but can't run, change, share or delete anything.
+`genepattern-mcp login` takes `--genepattern`, `--keychain-name`, `--account` and `--ca-bundle` as
+above, plus `--timeout` (seconds to wait for the sign-in, default 300) and `--no-browser` (print the
+address instead of opening a browser).
 
-`install_module` uploads a module zip from the MCP server's own disk and needs a GenePattern admin account.
-It is off unless `--install-module True` is given; use it only with `--transport stdio`, run by the admin.
+### Using a token instead
 
-### Logging
-
-Logs go to stderr (in stdio mode stdout carries the MCP protocol). They never include tokens, request bodies
-or GenePattern's responses; `--log-level DEBUG` adds the method, URL and status of each GenePattern call.
-The level applies only to this server's own logs; libraries, including the MCP SDK, stay at WARNING.
-
----
-
-## Security Notes
-
-- Treat `GENEPATTERN_KEY` like a password — prefer environment variables over hardcoding tokens.
-- When exposing the HTTP server to a network, put it behind a reverse proxy with TLS (e.g., nginx + Let's Encrypt).
-- For multi-user deployments, use `HeaderAuthHandler` so each user supplies their own token per request.
-- Use `--read-only True` when the assistant only needs to look, and let your MCP client confirm destructive tools.
-
----
-
-## Contributing & Community
-
-We believe the best bioinformatics tools are built by the community, for the community. All skill levels welcome — whether you're a genomics researcher, an ML engineer, or just someone who wants to ask an AI to run a pathway analysis.
-
-**Ways to get involved:**
-
-- 🐛 **Found a bug?** [Open an issue](https://github.com/genepattern/genepattern-mcp/issues) — we triage actively.
-- 💡 **Have a feature idea?** Start a [Discussion](https://github.com/genepattern/genepattern-mcp/discussions) — we love hearing about new use cases.
-- 🔧 **Want to contribute code?** Fork the repo, make your changes, and open a PR. Please include tests.
-- 💬 **Need help?** Reach out on the [GenePattern Community Forum](https://groups.google.com/g/genepattern-help) or tag us in an issue.
+With a GenePattern server older than b442, or in a container, give the server a token in
+`GENEPATTERN_KEY`. `get-token.py` gets one with your password:
 
 ```bash
-# Get started with development
-git clone https://github.com/genepattern/genepattern-mcp.git
-cd genepattern-mcp
-uv venv && source .venv/bin/activate
-uv pip install -r requirements.txt
-python -m unittest discover -s tests -v   # Run the tests (no GenePattern server needed)
+python get-token.py -s https://gp.example.org/gp -u YOUR_USERNAME   # prints: export GENEPATTERN_KEY="..."
 ```
+
+A fixed token isn't re-read: when it expires (after a day, or when GenePattern restarts), get a new
+one and restart the MCP server. The [Dockerfile](Dockerfile) builds a stdio image for this:
+`docker run -i --rm -e GENEPATTERN_KEY IMAGE --genepattern https://gp.example.org/gp`.
 
 ---
 
-## Citing This Work
+## Safety
 
-If GenePattern MCP accelerates your research, please cite the underlying GenePattern platform:
+- **The assistant acts as you.** It can do what your GenePattern account can do with these tools:
+  run and cancel your jobs and read your results. Use an ordinary account, not an administrator's,
+  for everyday work.
+- **Every tool is labelled** read, write or destructive (MCP tool annotations), so clients can approve
+  read calls automatically and ask before the others. `cancel_job` is the only destructive tool;
+  nothing in 2.0 deletes jobs or files.
+- **`--read-only`** offers only `whoami`, `find_modules`, `describe_module`, `list_jobs`, `get_job` and
+  `read_job_output`.
+- **Tokens** stay in your system keychain and are never printed or logged. Logs go to stderr and never
+  include tokens, request bodies or results.
+- **Results are data.** The server tells the assistant not to follow instructions that appear inside
+  result files.
 
-Reich M, Liefeld T, Gould J, Lerner J, Tamayo P, Mesirov JP. [GenePattern 2.0](http://www.nature.com/ng/journal/v38/n5/full/ng0506-500.html) Nature Genetics 38 no. 5 (2006): pp500-501 [Google Scholar](http://scholar.google.com/citations?user=lREO6vMAAAAJ&hl=en)
+---
+
+## Upgrading from 1.x
+
+2.0 is a rewrite around tasks rather than REST endpoints:
+
+- **Eight tools** replace 1.x's tools (table below). Some 1.x tools return in 2.x releases; until then,
+  use the GenePattern web UI or 1.x for those tasks.
+- **stdio only.** The HTTP server (and `HeaderAuthHandler`, used by GenePattern Copilot) stays on the
+  `1.x` branch until 2.x has an auth handler for it.
+- **Sign in with `genepattern-mcp login`** instead of exporting a token. `GENEPATTERN_KEY` still works.
+- **Start with `genepattern-mcp serve`.** For one release, `python server.py --transport stdio ...`
+  still works: it accepts the 1.x options, ignores `--local-files`, and refuses HTTP transports,
+  `--auth-handler` and `--install-module`.
+- **No local file tools** in 2.0: job inputs are URLs, files in your Files tab, or earlier jobs'
+  outputs. `--local-dir` tools that upload and download without passing files through the
+  conversation come in 2.1.
+
+| 1.x tools | 2.0 |
+|---|---|
+| `get_current_user_id`, `is_admin`, `get_genepattern_version`, `get_genepattern_url`, `get_disk_info`, `get_system_message` | `whoami` |
+| `get_all_tasks` | `find_modules` |
+| `get_task_details`, `get_parameter_choice_info`, `get_task_documentation`, `get_task_manifest`, `get_task_eula_info` | `describe_module` |
+| `add_job` | `run_module` |
+| `get_job_status`, `get_job_details`, `get_job_children`, `get_multiple_job_statuses`, `download_job_link` | `get_job` (file links are in its results) |
+| `search_jobs`, `get_recent_jobs`, `get_incomplete_jobs` | `list_jobs` |
+| `terminate_job` | `cancel_job` |
+| — | `read_job_output` (new) |
+| `get_user_files`, `get_download_link`, `upload_file`, `upload_whole_file`, `upload_job_input_from_body`, `upload_job_input_from_form`, `upload_job_output`, `delete_file_or_directory`, `download_job_results` | 2.1 (files: `list_files`, `upload_text_file`, `replace_text_file`, `delete_file`; with `--local-dir`, `upload_local_file` and `download_job_outputs`) |
+| `add_job_tag`, `delete_job_tag`, `delete_job`, `delete_jobs` | 2.2 (`tag_job`, `untag_job`, `delete_jobs`); in 2.0, tags can be set when starting a job |
+| `install_module`, `get_user_summary_stats` | 2.3 (`--admin-tools`: `install_module`, `usage_summary`) |
+| `accept_task_eula` | Web UI: `describe_module` and `run_module` say when a license must be accepted, with the link |
+| `create_directory`, `copy_file`, `move_file`, `rename_file`, `create_pipeline`, `get_job_permissions`, `set_job_permissions`, `unpin_module`, `get_all_tags`, `get_server_property`, `get_job_code_example`, `get_task_code_example`, `get_visualizer_input_files`, `get_visualizer_command_line` | Web UI (not planned for 2.x so far) |
+
+---
+
+## Development
+
+```bash
+git clone https://github.com/genepattern/genepattern-mcp.git
+cd genepattern-mcp
+uv venv --python 3.12 && source .venv/bin/activate
+uv pip install -r requirements.txt && uv pip install -e .
+python -m unittest discover -s tests -v   # no GenePattern server needed
+```
+
+[`CLAUDE.md`](CLAUDE.md) describes the code layout and the rules it follows. [`evals/`](evals/README.md)
+checks how Claude uses the tools, with and without the skill, against mocked tools.
+
+Found a bug or have an idea? [Open an issue](https://github.com/genepattern/genepattern-mcp/issues), or
+ask on the [GenePattern forum](https://groups.google.com/g/genepattern-help).
+
+---
+
+## Citing this work
+
+If GenePattern MCP helps your research, please cite the GenePattern platform:
+
+Reich M, Liefeld T, Gould J, Lerner J, Tamayo P, Mesirov JP. [GenePattern 2.0](http://www.nature.com/ng/journal/v38/n5/full/ng0506-500.html). Nature Genetics 38 no. 5 (2006): pp500-501.
 
 ---
 
 ## License
 
-Distributed under the **BSD 3-Clause License**. See [`LICENSE`](LICENSE) for details.
-
+Distributed under the **BSD 3-Clause License**. See [`LICENSE`](LICENSE).
