@@ -12,12 +12,12 @@ API. Read this first, then `README.md` (what users see). Planning notes, such as
   `git pull` `main` never get half-built 2.0 code.
 - 2.0 (on `2.0`): task-level tools (find, describe, run, check and read the results of a module), a
   GenePattern skill, and the browser login. The 1.x tool modules are gone from this branch. Feature-
-  complete for 2.0; in beta as 2.0.0b1 (installed from the `v2.0.0b1` tag), then 2.0.0.
+  complete for 2.0; in beta as 2.0.0b2 (installed from the `v2.0.0b2` tag), then 2.0.0.
 - Branches `GP-10005` and `memleak_reduction` are old open PRs (#2, #3), unrelated to 2.0.
 
 ## 2.0 code layout (`genepattern_mcp/`)
 
-- `cli.py`: the `genepattern-mcp` command (`serve`, `login`); parses options and environment into
+- `cli.py`: the `genepattern-mcp` command (`serve`, `login`, `folders`); parses options and environment into
   `Settings` once, and sets up logging. `__main__.py` makes `python -m genepattern_mcp` the same.
 - `settings.py`: `Settings` (frozen Pydantic model). Nothing else reads environment variables.
 - `app.py`: `create_server(settings, auth=None, client=None)` builds the FastMCP server; `TOOL_KINDS`
@@ -25,7 +25,11 @@ API. Read this first, then `README.md` (what users see). Planning notes, such as
 - `tools/`: one module per area, each with `register(registry, gp)`; tools return Pydantic models
   (structured output) and reach GenePattern only through the client. `account.py` (`whoami`),
   `modules.py` (`find_modules`, `describe_module`), `jobs.py` (`list_jobs`, `get_job`,
-  `read_job_output`), `run.py` (`run_module`, kind write; `cancel_job`, kind destructive).
+  `read_job_output`), `run.py` (`run_module`, kind write; `cancel_job`, kind destructive), `files.py`
+  (`upload_local_file`, kind write: real paths must stay inside the allowed folders, which are
+  `--local-dir` plus `~/.genepattern/upload-folders`, kept by `genepattern-mcp folders` (`folders.py`)
+  and re-read on every call, so only the user changes them, in a terminal; no hidden files or folders, never replaces a Files tab file, streams from disk with a
+  Content-Length, since GenePattern's PUT upload requires one and overwrites without asking).
   `run_module` refuses only what would certainly fail (unknown parameter, missing required value,
   value outside a fixed list, several values for a one-value parameter, a file on this server that
   doesn't exist, a pending license, a pipeline with a missing step); everything else is a warning. Results are capped (list sizes, preview and window lengths, bytes read) and

@@ -42,8 +42,13 @@ right module, agree the inputs with the user, and explain the results in plain w
     (`get_job` lists the names); this is the way to chain steps;
   - a path in the user's GenePattern Files tab, e.g. `data/all_aml.gct`.
 
-  The tools can't upload files. If the user's data isn't on the server yet, ask them to upload it
-  in the GenePattern web UI (the Files tab) or to give a URL, then use its path.
+  For a file on the user's own computer, `upload_local_file` sends it to their Files tab and returns
+  the `name` to use as the input. It sends only files inside the folders the user allowed (`whoami`
+  lists them as `local_folders`), never hidden ones. Upload only files the user named or agreed to;
+  it never replaces a file already in the Files tab, so for a new version give `dest` a new name. For
+  a file outside those folders, tell the user they can allow its folder by running
+  `genepattern-mcp folders add FOLDER` in a terminal (it counts at once; don't run it for them), or
+  upload the file in the GenePattern web UI (the Files tab), or give a URL.
 - **Formats.** Check each file against the formats `describe_module` lists. A format warning
   doesn't stop the job, but it usually means the wrong file was chosen: say so before running.
   [references/file-formats.md](references/file-formats.md) describes GCT, CLS, RES, ODF, GMT and

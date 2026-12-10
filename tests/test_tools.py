@@ -9,8 +9,10 @@ import io
 import json
 import os
 import sys
+import tempfile
 import time
 import unittest
+import unittest.mock
 from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
@@ -23,6 +25,11 @@ from genepattern_mcp.app import create_server  # noqa: E402
 from genepattern_mcp.auth import TokenAuth  # noqa: E402
 from genepattern_mcp.client import GenePatternClient  # noqa: E402
 from genepattern_mcp.settings import Settings  # noqa: E402
+from genepattern_mcp import folders as folders_module  # noqa: E402
+from genepattern_mcp.tools import files as files_module  # noqa: E402
+
+# Settings read saved upload folders from ~/.genepattern/upload-folders by default: not in these tests
+folders_module.DEFAULT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "no-such-dir", "upload-folders")
 from genepattern_mcp.tools import jobs as jobs_module  # noqa: E402
 from genepattern_mcp.tools import modules as modules_module  # noqa: E402
 
@@ -202,6 +209,10 @@ class FakeGP:
         self.submit_timeout = False  # the job starts, but the answer never arrives
         self.status_error = False    # status.json fails
         self.new_jobs = {}       # jobs started during the test
+        self.uploaded = {}       # Files tab path -> bytes, from PUT /v1/data/upload/<path>
+        self.upload_headers = []
+        self.upload_error = None     # a 500 message for uploads
+        self.expire_on_upload = None     # a token that expires when it's used for an upload
 
     async def async_handler(self, request: httpx.Request) -> httpx.Response:
         if self.status_delay and request.url.path.endswith("/status.json"):
@@ -231,8 +242,23 @@ class FakeGP:
         if request.method == "DELETE" and path.endswith("/terminate"):
             self.terminated.append(int(path.split("/")[5]))
             return httpx.Response(200, text="Terminated Job: " + path.split("/")[5])
+        if request.method == "PUT" and path.startswith("/gp/rest/v1/data/upload/"):   # DataResource.putFile
+            if "Content-Length" not in request.headers:
+                return httpx.Response(411)
+            self.upload_headers.append(dict(request.headers))
+            if self.expire_on_upload and auth == f"Bearer {self.expire_on_upload}":
+                del self.tokens[self.expire_on_upload]
+                return httpx.Response(401, text="<html>401</html>", headers={"Content-Type": "text/html"})
+            if self.upload_error:
+                return httpx.Response(500, text=self.upload_error)
+            name = path[len("/gp/rest/v1/data/upload/"):]
+            self.uploaded[name] = request.content
+            location = f"{GP}/users/{me}/{name}"
+            return httpx.Response(201, text=location, headers={"Location": location})
         if path.startswith("/gp/users/"):
             key = path[len("/gp/"):]
+            if key.startswith(f"users/{me}/") and key[len(f"users/{me}/"):] in self.uploaded:
+                return httpx.Response(200, content=self.uploaded[key[len(f"users/{me}/"):]])
             if key not in FILES:
                 return httpx.Response(404, text="<html>no such file</html>", headers={"Content-Type": "text/html"})
             return httpx.Response(200, content=FILES[key].encode(), headers={"Content-Type": "text/plain"})
@@ -740,6 +766,219 @@ class ToolTests(unittest.TestCase):
         server = create_server(Settings(genepattern_url=GP, token=TOKEN, read_only=True))
         self.assertEqual(set(server.tool_kinds), {"whoami", "find_modules", "describe_module", "list_jobs",
                                                   "get_job", "read_job_output"})   # no run_module, cancel_job
+
+
+
+class UploadTests(unittest.TestCase):
+    """upload_local_file, with --local-dir folders made in a temporary directory."""
+
+    def setUp(self):
+        self.fake = FakeGP()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = os.path.realpath(self.tmp.name)
+        self.data = os.path.join(root, "data")
+        self.other = os.path.join(root, "other")
+        for d in (self.data, self.other, os.path.join(self.data, ".ssh"), os.path.join(self.data, "sub")):
+            os.makedirs(d)
+        self.write("testfile.txt", b"hello\n")
+        self.write("sub/in sub.gct", b"#1.2\n")
+        self.write(".secret", b"x")
+        self.write(".ssh/id_rsa", b"key")
+        with open(os.path.join(self.other, "elsewhere.txt"), "wb") as f:
+            f.write(b"not allowed")
+        os.symlink(os.path.join(self.other, "elsewhere.txt"), os.path.join(self.data, "link.txt"))
+        self.saved = os.path.join(root, "config", "upload-folders")   # genepattern-mcp folders' file
+        self.settings = Settings(genepattern_url=GP, token=TOKEN, local_dirs=[self.data], folders_file=self.saved)
+
+    def write(self, name, data):
+        with open(os.path.join(self.data, name), "wb") as f:
+            f.write(data)
+
+    def call(self, name, args=None, settings=None):
+        settings = settings or self.settings
+        client = GenePatternClient(settings, TokenAuth(settings), transport=httpx.MockTransport(self.fake.async_handler))
+        server = create_server(settings, client=client)
+
+        async def run():
+            async with create_connected_server_and_client_session(server._mcp_server) as session:
+                return await session.call_tool(name, args or {})
+        result = asyncio.run(run())
+        return result.content[0].text if result.isError else result.structuredContent
+
+    def tools(self, settings):
+        server = create_server(settings)
+        return {t.name for t in asyncio.run(server.list_tools())}, server.instructions
+
+    def test_offered_unless_read_only(self):
+        names, instructions = self.tools(self.settings)
+        self.assertIn("upload_local_file", names)
+        self.assertIn("upload_local_file", instructions)
+        names, instructions = self.tools(Settings(genepattern_url=GP, token=TOKEN, local_dirs=[self.data], read_only=True))
+        self.assertNotIn("upload_local_file", names)
+        self.assertNotIn("upload_local_file", instructions)
+
+    def test_without_folders_it_says_how_to_allow_one(self):
+        r = self.call("upload_local_file", {"path": os.path.join(self.data, "testfile.txt")},
+                      settings=Settings(genepattern_url=GP, token=TOKEN, folders_file=self.saved))
+        self.assertIn("No folders on this computer are open for uploads", r)
+        self.assertIn("genepattern-mcp folders add FOLDER", r)
+        self.assertEqual(self.fake.uploaded, {})
+
+    def test_whoami_lists_the_folders(self):
+        self.assertEqual(self.call("whoami")["local_folders"], [self.data])
+        none = Settings(genepattern_url=GP, token=TOKEN, folders_file=self.saved)
+        self.assertEqual(self.call("whoami", settings=none)["local_folders"], [])
+        folders_module.add([self.other], self.saved)
+        with open(self.saved, "a") as f:
+            f.write(os.path.join(self.other, "gone") + "\n")
+        r = self.call("whoami")
+        self.assertEqual(r["local_folders"], [self.data, self.other])
+        self.assertIn(f"The upload folder {os.path.join(self.other, 'gone')} doesn't exist, so it's skipped.", r["notes"])
+        ro = Settings(genepattern_url=GP, token=TOKEN, local_dirs=[self.data], folders_file=self.saved, read_only=True)
+        self.assertEqual(self.call("whoami", settings=ro)["local_folders"], [])
+
+    def test_folders_added_while_running_count_at_once(self):
+        settings = Settings(genepattern_url=GP, token=TOKEN, folders_file=self.saved)
+        client = GenePatternClient(settings, TokenAuth(settings), transport=httpx.MockTransport(self.fake.async_handler))
+        server = create_server(settings, client=client)
+        path = os.path.join(self.other, "elsewhere.txt")
+
+        async def run():
+            async with create_connected_server_and_client_session(server._mcp_server) as session:
+                before = await session.call_tool("upload_local_file", {"path": path})
+                quiet = unittest.mock.patch("sys.stdout", io.StringIO())
+                quiet.start()
+                self.addCleanup(quiet.stop)
+                self.assertEqual(folders_module.main(["add", self.other, "--file", self.saved]), 0)
+                after = await session.call_tool("upload_local_file", {"path": path})
+                self.assertEqual(folders_module.main(["remove", self.other, "--file", self.saved]), 0)
+                again = await session.call_tool("upload_local_file", {"path": path, "dest": "second.txt"})
+                return before, after, again
+        before, after, again = asyncio.run(run())
+        self.assertTrue(before.isError)
+        self.assertFalse(after.isError, after.content[0].text)
+        self.assertEqual(after.structuredContent["name"], "elsewhere.txt")
+        self.assertTrue(again.isError)
+        self.assertIn("open for uploads", again.content[0].text)
+        self.assertEqual(self.fake.uploaded, {"elsewhere.txt": b"not allowed"})
+
+    def test_uploads_the_file_to_the_files_tab(self):
+        r = self.call("upload_local_file", {"path": os.path.join(self.data, "testfile.txt")})
+        self.assertEqual(r, {"name": "testfile.txt", "url": f"{GP}/users/alice/testfile.txt", "size": 6,
+                             "local_path": os.path.join(self.data, "testfile.txt")})
+        self.assertEqual(self.fake.uploaded, {"testfile.txt": b"hello\n"})
+        self.assertEqual(self.fake.upload_headers[0]["content-length"], "6")
+        self.assertNotIn("transfer-encoding", self.fake.upload_headers[0])
+        self.assertEqual(self.fake.upload_headers[0]["authorization"], f"Bearer {TOKEN}")
+
+    def test_relative_paths_and_destinations(self):
+        r = self.call("upload_local_file", {"path": "sub/in sub.gct", "dest": "projects/aml/"})
+        self.assertEqual((r["name"], r["url"]), ("projects/aml/in sub.gct", f"{GP}/users/alice/projects/aml/in%20sub.gct"))
+        r = self.call("upload_local_file", {"path": "testfile.txt", "dest": "/runs//./renamed.txt"})
+        self.assertEqual(r["name"], "runs/renamed.txt")
+        self.assertEqual(set(self.fake.uploaded), {"projects/aml/in sub.gct", "runs/renamed.txt"})
+        put = [u for m, u, _ in self.fake.seen if m == "PUT"]
+        self.assertEqual(put[0], f"{GP}/rest/v1/data/upload/projects/aml/in%20sub.gct")
+
+    def test_home_folder_paths_are_expanded(self):
+        with unittest.mock.patch.dict(os.environ, {"HOME": self.data}):
+            r = self.call("upload_local_file", {"path": "~/testfile.txt"})
+        self.assertEqual(r["name"], "testfile.txt")
+
+    def test_refuses_files_outside_the_folders(self):
+        for path in (os.path.join(self.other, "elsewhere.txt"), "../other/elsewhere.txt", "link.txt", "/etc/hosts"):
+            r = self.call("upload_local_file", {"path": path})
+            self.assertIn("isn't in a folder open for uploads", r, path)
+            self.assertIn("genepattern-mcp folders add", r)
+            self.assertIn(self.data, r)
+        self.assertEqual(self.fake.uploaded, {})
+
+    def test_refuses_hidden_files_folders_and_missing_files(self):
+        for path, says in ((".secret", "hidden"), (".ssh/id_rsa", "hidden"), ("sub", "isn't a file"),
+                           ("nope.txt", "There's no file"), ("", "Give the path")):
+            self.assertIn(says, self.call("upload_local_file", {"path": path}), path)
+        self.assertEqual(self.fake.uploaded, {})
+
+    def test_never_replaces_a_files_tab_file(self):
+        self.write("all_aml.gct", b"new")
+        r = self.call("upload_local_file", {"path": "all_aml.gct", "dest": "data/"})
+        self.assertIn("already has data/all_aml.gct", r)
+        self.assertEqual([m for m, _, _ in self.fake.seen if m == "PUT"], [])
+
+    def test_refuses_bad_destinations(self):
+        for dest in ("../x.txt", "a/../../b", "a\x01b"):
+            self.assertIn("Files tab path", self.call("upload_local_file", {"path": "testfile.txt", "dest": dest}), dest)
+        self.assertEqual(self.fake.uploaded, {})
+
+    def test_large_files_go_in_chunks(self):
+        data = os.urandom(3 * 1024 + 17)
+        self.write("big.bin", data)
+        with unittest.mock.patch.object(files_module, "CHUNK", 1024):
+            r = self.call("upload_local_file", {"path": "big.bin"})
+        self.assertEqual(r["size"], len(data))
+        self.assertEqual(self.fake.uploaded["big.bin"], data)
+
+    def test_server_errors_are_reported(self):
+        self.fake.upload_error = "Disk quota exceeded"
+        r = self.call("upload_local_file", {"path": "testfile.txt"})
+        self.assertIn("HTTP 500", r)
+        self.assertIn("Disk quota exceeded", r)
+
+    def test_the_file_is_sent_again_after_a_new_login(self):
+        keychain = [TOKEN]
+        settings = Settings(genepattern_url=GP, keychain_name="genepattern-x", keychain_account="me",
+                            local_dirs=[self.data], folders_file=self.saved)
+        auth = TokenAuth(settings, read_token=lambda service, account: keychain[0])
+        client = GenePatternClient(settings, auth, transport=httpx.MockTransport(self.fake.async_handler))
+        server = create_server(settings, client=client)
+
+        async def run():
+            async with create_connected_server_and_client_session(server._mcp_server) as session:
+                await session.call_tool("whoami", {})       # signed in with the first token
+                self.fake.tokens[TOKEN_BOB] = "alice"       # a new login for the same account is in the keychain
+                keychain[0] = TOKEN_BOB
+                self.fake.expire_on_upload = TOKEN          # and the old token expires during the upload
+                return await session.call_tool("upload_local_file", {"path": "testfile.txt"})
+        r = asyncio.run(run())
+        self.assertFalse(r.isError, r.content[0].text)
+        self.assertEqual([h["authorization"] for h in self.fake.upload_headers], [f"Bearer {TOKEN}", f"Bearer {TOKEN_BOB}"])
+        self.assertEqual(self.fake.uploaded, {"testfile.txt": b"hello\n"})   # the whole file, the second time
+
+    def test_run_module_points_to_the_upload_tool(self):
+        args = {"name": "PreprocessDataset", "inputs": {"input.filename": "missing.gct", "pair": ["a", "b"]},
+                "check_only": True}
+        with_upload = json.dumps(self.call("run_module", args))
+        self.assertIn("upload it with upload_local_file", with_upload)
+        ro = Settings(genepattern_url=GP, token=TOKEN, read_only=True)
+        self.assertNotIn("run_module", self.tools(ro)[0])   # read-only has no run_module; the message for it:
+        self.assertEqual(files_module.ADD_FOLDER.count("web UI"), 1)
+
+    def test_folders_command(self):
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdout", out):
+            folders_module.main(["add", self.data, os.path.join(self.data, "sub", ".."), self.other, "--file", self.saved])
+            folders_module.main(["list", "--file", self.saved])
+            folders_module.main(["remove", self.data, "--file", self.saved])
+            folders_module.main(["remove", self.data, "--file", self.saved])
+        self.assertEqual(out.getvalue().splitlines(), [
+            f"Allowed: {self.data}", f"Already allowed: {self.data}", f"Allowed: {self.other}",
+            self.data, self.other, "(--local-dir folders given to `genepattern-mcp serve` count too.)",
+            f"Removed: {self.data}", f"Not in the list: {self.data}"])
+        self.assertEqual(folders_module.read_saved(self.saved), [self.other])
+        for bad in (os.path.join(self.data, "nope"), "/"):
+            with self.assertRaises(SystemExit):
+                folders_module.main(["add", bad, "--file", self.saved])
+        self.assertEqual(folders_module.read_saved(self.saved), [self.other])
+
+    def test_settings_check_the_folders(self):
+        s = Settings(genepattern_url=GP, token=TOKEN, local_dirs=[self.data + "/", os.path.join(self.data, "sub", ".."),
+                                                                  self.other])
+        self.assertEqual(s.local_dirs, (self.data, self.other))
+        for bad, says in ((os.path.join(self.data, "nope"), "doesn't exist"), ("/", "whole disk")):
+            with self.assertRaises(ValueError) as e:
+                Settings(genepattern_url=GP, token=TOKEN, local_dirs=[bad])
+            self.assertIn(says, str(e.exception))
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@
 
 </div>
 
-> **2.0.0b1 is a beta.** It replaces 1.x's 50-odd tools with eight task-level tools, a browser
+> **2.0.0b2 is a beta.** It replaces 1.x's 50-odd tools with nine task-level tools, a browser
 > sign-in and a skill. If you use 1.x, read [Upgrading from 1.x](#upgrading-from-1x) first;
 > GenePattern Copilot stays on the `1.x` branch.
 
@@ -19,7 +19,7 @@
 
 genepattern-mcp is a [Model Context Protocol](https://modelcontextprotocol.io) server. It runs on your
 own computer, signs in to a GenePattern server as you, and gives an AI assistant such as Claude Code or
-Claude Desktop eight tools:
+Claude Desktop these tools:
 
 | Tool | What it does | Kind |
 |---|---|---|
@@ -31,6 +31,7 @@ Claude Desktop eight tools:
 | `get_job` | A job's status and results: the inputs used, the output files with links, previews of small text files, the end of `stderr.txt` for a failed job, and a pipeline's steps. Can wait for a job up to 50 seconds | read |
 | `read_job_output` | Read a result file a window at a time; plots and other images come back as images the assistant can look at (scaled down as a whole when large) | read |
 | `cancel_job` | Stop a pending or running job | destructive |
+| `upload_local_file` | Send a file from your computer to your Files tab, to use as an input: only from folders you allowed (`genepattern-mcp folders add`, or `--local-dir`). The file goes straight from disk to GenePattern, not through the conversation, and never replaces a file already there | write |
 
 You can ask, for example:
 
@@ -40,6 +41,8 @@ You can ask, for example:
 > *"Why did my job 655 fail?"*
 >
 > *"What did job 640 produce? Show me the heat map."*
+>
+> *"Run ConvertLineEndings on ~/Desktop/testfile.txt."* (after `genepattern-mcp folders add ~/Desktop`)
 
 The assistant shows you the module and inputs it plans to use and starts a job only when you agree.
 
@@ -57,7 +60,7 @@ The assistant shows you the module and inputs it plans to use and starts a job o
 ## 1. Install
 
 ```bash
-uv tool install --python 3.12 "git+https://github.com/genepattern/genepattern-mcp@v2.0.0b1"
+uv tool install --python 3.12 "git+https://github.com/genepattern/genepattern-mcp@v2.0.0b2"
 genepattern-mcp --version
 ```
 
@@ -65,7 +68,7 @@ This puts the `genepattern-mcp` command on your PATH (`uv tool update-shell` add
 isn't). On Linux and Windows, install it with `keyring`, where the sign-in keeps its token:
 
 ```bash
-uv tool install --python 3.12 "genepattern-mcp[keyring] @ git+https://github.com/genepattern/genepattern-mcp@v2.0.0b1"
+uv tool install --python 3.12 "genepattern-mcp[keyring] @ git+https://github.com/genepattern/genepattern-mcp@v2.0.0b2"
 ```
 
 To upgrade later, run the same command with the new version's tag and `--force`.
@@ -114,6 +117,15 @@ server.
 Add `--ca-bundle /path/to/ca.crt` to `serve` as well if you needed it for `login`, and `--read-only`
 for an assistant that should only look (see [Safety](#safety)).
 
+**Uploading your files:** to let the assistant upload files from your computer to your Files tab (and
+run modules on them), allow the folders you keep data in:
+```bash
+genepattern-mcp folders add ~/Desktop ~/Documents/data
+```
+This counts at once, even while the assistant is running. `genepattern-mcp folders list` shows the
+folders and `genepattern-mcp folders remove FOLDER` takes one away. (`serve --local-dir FOLDER` adds a
+folder for that server only.)
+
 ## 4. Add the skill (recommended)
 
 The skill in [`skills/genepattern`](skills/genepattern/SKILL.md) teaches the assistant to use the tools
@@ -123,7 +135,7 @@ work without it; the skill adds depth.
 
 - **Claude Code:** install it as a plugin from this repository, in `claude`:
   ```
-  /plugin marketplace add genepattern/genepattern-mcp#v2.0.0b1
+  /plugin marketplace add genepattern/genepattern-mcp#v2.0.0b2
   /plugin install genepattern@genepattern
   ```
   or copy `skills/genepattern` into `~/.claude/skills/`.
@@ -143,9 +155,13 @@ work without it; the skill adds depth.
 | `--keychain-name` | `GENEPATTERN_KEYCHAIN_NAME` | The keychain entry `login` stored the token in (default: `genepattern-<server host>-<code>`, as `login` prints) |
 | `--account` | | The keychain account (default: your login name) |
 | `--ca-bundle` | `GENEPATTERN_CA_BUNDLE` (also `REQUESTS_CA_BUNDLE`, `SSL_CERT_FILE`) | CA certificate file, for a server with an internal certificate authority |
+| `--local-dir` | `GENEPATTERN_LOCAL_DIR` (folders separated by `:`, `;` on Windows) | A folder whose files `upload_local_file` may upload; repeat for more. Adds to the folders saved with `genepattern-mcp folders add` |
 | `--read-only` | `GENEPATTERN_READ_ONLY=true` | Offer only the read tools |
 | `--log-level` | `LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` (default) or `ERROR`; logs go to stderr |
 | | `GENEPATTERN_KEY` | A token to use instead of the keychain (see below) |
+
+`genepattern-mcp folders list|add|remove [FOLDER ...]` keeps the upload folders in
+`~/.genepattern/upload-folders`, which the server re-reads on every upload.
 
 `genepattern-mcp login` takes `--genepattern`, `--keychain-name`, `--account` and `--ca-bundle` as
 above, plus `--timeout` (seconds to wait for the sign-in, default 300) and `--no-browser` (print the
@@ -174,6 +190,12 @@ one and restart the MCP server. The [Dockerfile](Dockerfile) builds a stdio imag
 - **Every tool is labelled** read, write or destructive (MCP tool annotations), so clients can approve
   read calls automatically and ask before the others. `cancel_job` is the only destructive tool;
   nothing in 2.0 deletes jobs or files.
+- **Uploads only from folders you name.** `upload_local_file` sends only files inside the folders you
+  allowed with `genepattern-mcp folders add` or `--local-dir` (none to begin with). No tool changes
+  that list; the skill tells the assistant to leave it to you. It never sends a file reached through a
+  link that leads outside those folders, a hidden file, or anything in a hidden folder (such as
+  `.ssh`). Name the folders you keep data in, not your whole home folder. It never replaces a file
+  already in your Files tab.
 - **`--read-only`** offers only `whoami`, `find_modules`, `describe_module`, `list_jobs`, `get_job` and
   `read_job_output`.
 - **Tokens** stay in your system keychain and are never printed or logged. Logs go to stderr and never
@@ -187,7 +209,7 @@ one and restart the MCP server. The [Dockerfile](Dockerfile) builds a stdio imag
 
 2.0 is a rewrite around tasks rather than REST endpoints:
 
-- **Eight tools** replace 1.x's tools (table below). Some 1.x tools return in 2.x releases; until then,
+- **Nine tools** replace 1.x's tools (table below). Some 1.x tools return in 2.x releases; until then,
   use the GenePattern web UI or 1.x for those tasks.
 - **stdio only.** The HTTP server (and `HeaderAuthHandler`, used by GenePattern Copilot) stays on the
   `1.x` branch until 2.x has an auth handler for it.
@@ -195,9 +217,10 @@ one and restart the MCP server. The [Dockerfile](Dockerfile) builds a stdio imag
 - **Start with `genepattern-mcp serve`.** For one release, `python server.py --transport stdio ...`
   still works: it accepts the 1.x options, ignores `--local-files`, and refuses HTTP transports,
   `--auth-handler` and `--install-module`.
-- **No local file tools** in 2.0: job inputs are URLs, files in your Files tab, or earlier jobs'
-  outputs. `--local-dir` tools that upload and download without passing files through the
-  conversation come in 2.1.
+- **No `--local-files`:** 1.x's file tools sent whole files through the conversation. In 2.0, with
+  folders you allow, `upload_local_file` sends a file from disk straight to your Files tab; job inputs are
+  also URLs, Files tab paths or earlier jobs' outputs. Downloading results to your computer comes in
+  2.1.
 
 | 1.x tools | 2.0 |
 |---|---|
@@ -209,7 +232,8 @@ one and restart the MCP server. The [Dockerfile](Dockerfile) builds a stdio imag
 | `search_jobs`, `get_recent_jobs`, `get_incomplete_jobs` | `list_jobs` |
 | `terminate_job` | `cancel_job` |
 | — | `read_job_output` (new) |
-| `get_user_files`, `get_download_link`, `upload_file`, `upload_whole_file`, `upload_job_input_from_body`, `upload_job_input_from_form`, `upload_job_output`, `delete_file_or_directory`, `download_job_results` | 2.1 (files: `list_files`, `upload_text_file`, `replace_text_file`, `delete_file`; with `--local-dir`, `upload_local_file` and `download_job_outputs`) |
+| `upload_file`, `upload_whole_file`, `upload_job_input_from_body`, `upload_job_input_from_form` | `upload_local_file` (from folders you allow) |
+| `get_user_files`, `get_download_link`, `upload_job_output`, `delete_file_or_directory`, `download_job_results` | 2.1 (files: `list_files`, `upload_text_file`, `replace_text_file`, `delete_file`; with `--local-dir`, `download_job_outputs`) |
 | `add_job_tag`, `delete_job_tag`, `delete_job`, `delete_jobs` | 2.2 (`tag_job`, `untag_job`, `delete_jobs`); in 2.0, tags can be set when starting a job |
 | `install_module`, `get_user_summary_stats` | 2.3 (`--admin-tools`: `install_module`, `usage_summary`) |
 | `accept_task_eula` | Web UI: `describe_module` and `run_module` say when a license must be accepted, with the link |

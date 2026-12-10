@@ -2,8 +2,9 @@
 The genepattern-mcp command:
 
     genepattern-mcp serve --genepattern https://gp.example.org/gp [--keychain-name NAME] [--ca-bundle FILE]
-                          [--read-only] [--log-level LEVEL]
+                          [--local-dir DIR ...] [--read-only] [--log-level LEVEL]
     genepattern-mcp login --genepattern https://gp.example.org/gp [--keychain-name NAME] [--ca-bundle FILE]
+    genepattern-mcp folders {list,add,remove} [FOLDER ...]
 
 `serve` runs the MCP server over stdio (stdout carries the protocol; logs go to stderr). It uses the
 token in GENEPATTERN_KEY if set, else the one `login` stored in the keychain.
@@ -24,12 +25,13 @@ log = logging.getLogger("genepattern_mcp")
 # libraries that log headers or whole messages at DEBUG: kept at WARNING whatever --log-level says
 QUIET_LOGGERS = ("httpx", "httpcore", "mcp", "urllib3", "anyio")
 
-USAGE = """usage: genepattern-mcp {serve,login} [options]
+USAGE = """usage: genepattern-mcp {serve,login,folders} [options]
 
-  serve   run the MCP server (over stdio) for one GenePattern server
-  login   sign in to GenePattern in the browser and keep a token in the keychain
+  serve    run the MCP server (over stdio) for one GenePattern server
+  login    sign in to GenePattern in the browser and keep a token in the keychain
+  folders  list, add or remove the folders the assistant may upload files from (counts at once)
 
-Run `genepattern-mcp serve --help` or `genepattern-mcp login --help` for the options."""
+Run `genepattern-mcp <command> --help` for the options."""
 
 
 def configure_logging(level: str):
@@ -53,6 +55,11 @@ def serve_parser() -> argparse.ArgumentParser:
     p.add_argument("--ca-bundle",
                    help="CA certificate file for a server with an internal CA (env GENEPATTERN_CA_BUNDLE; "
                         "REQUESTS_CA_BUNDLE and SSL_CERT_FILE also work)")
+    p.add_argument("--local-dir", action="append", metavar="DIR",
+                   help="a folder on this computer whose files the assistant may upload to your GenePattern "
+                        "Files tab (upload_local_file); repeat for more folders. Folders saved with "
+                        "`genepattern-mcp folders add` count too, and can be added while the server runs "
+                        f"(env GENEPATTERN_LOCAL_DIR, folders separated by '{os.pathsep}')")
     p.add_argument("--read-only", action="store_true",
                    help="offer only tools that change nothing on the server (env GENEPATTERN_READ_ONLY=true)")
     p.add_argument("--log-level", choices=["DEBUG", "INFO", "WARNING", "ERROR"],
@@ -74,6 +81,8 @@ def settings_from(args: argparse.Namespace, env: Mapping[str, str]) -> Settings:
         "ca_bundle": (args.ca_bundle or env.get("GENEPATTERN_CA_BUNDLE") or env.get("REQUESTS_CA_BUNDLE")
                       or env.get("SSL_CERT_FILE") or None),
         "read_only": args.read_only or _flag(env.get("GENEPATTERN_READ_ONLY")),
+        "local_dirs": args.local_dir or [d for d in (env.get("GENEPATTERN_LOCAL_DIR") or "").split(os.pathsep)
+                                         if d.strip()],
         "log_level": args.log_level or env.get("LOG_LEVEL") or "WARNING",
     }
     if args.account:
@@ -119,6 +128,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if command == "login":
         from .login import main as login_main
         return login_main(rest, prog="genepattern-mcp login")
+    if command == "folders":
+        from .folders import main as folders_main
+        return folders_main(rest)
     print(f"genepattern-mcp: unknown command {command!r}\n\n{USAGE}", file=sys.stderr)
     return 2
 

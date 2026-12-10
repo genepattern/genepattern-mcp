@@ -64,7 +64,8 @@ class SkillTests(unittest.TestCase):
     def setUpClass(cls):
         with open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8") as f:
             cls.text = f.read()
-        server = create_server(Settings(genepattern_url="https://gp.example.org/gp", token="t"))
+        server = create_server(Settings(genepattern_url="https://gp.example.org/gp", token="t",
+                                        local_dirs=[ROOT]))    # with --local-dir: every tool
         tools = asyncio.run(server.list_tools())
         cls.tools = {t.name for t in tools}
         cls.fields = set()

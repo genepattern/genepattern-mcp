@@ -2,7 +2,7 @@
  "tools": [
   {
    "name": "whoami",
-   "description": "Who the GenePattern tools act as (user ID, admin or not), the server and its version, this\n        user's running jobs and job limit, disk use and quota, and the server's current notice to users.\n        Call this first.",
+   "description": "Who the GenePattern tools act as (user ID, admin or not), the server and its version, this\n        user's running jobs and job limit, disk use and quota, the server's current notice to users, and the\n        folders on this computer files can be uploaded from. Call this first.",
    "inputSchema": {
     "properties": {},
     "title": "whoamiArguments",
@@ -121,6 +121,14 @@
       "default": null,
       "description": "the server's current notice to users, if any",
       "title": "System Message"
+     },
+     "local_folders": {
+      "description": "folders on this computer whose files upload_local_file can send to the Files tab; the user adds more with `genepattern-mcp folders add FOLDER`",
+      "items": {
+       "type": "string"
+      },
+      "title": "Local Folders",
+      "type": "array"
      },
      "notes": {
       "description": "anything that couldn't be read",
@@ -1634,6 +1642,73 @@
    "annotations": {
     "readOnlyHint": false,
     "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "upload_local_file",
+   "description": "Upload a file from this computer to the user's GenePattern Files tab, to use as a job input.\n        path: the file on this computer, e.g. ~/Desktop/data.gct; only files inside the folders the user\n        allowed (whoami lists them as local_folders) can be sent, and hidden files never are. The user\n        allows more folders with `genepattern-mcp folders add FOLDER` in a terminal.\n        dest: where to put it in the Files tab: a file name, or a folder ending in / (default: the file's\n        own name, at the top). Never replaces a file already there. Returns the Files tab name to give\n        run_module. Ask the user before uploading a file they didn't name.",
+   "inputSchema": {
+    "properties": {
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "dest": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Dest"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "title": "upload_local_fileArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "properties": {
+     "name": {
+      "description": "the file's path in the Files tab: give this to run_module as the file input",
+      "title": "Name",
+      "type": "string"
+     },
+     "url": {
+      "description": "the file's address on the GenePattern server",
+      "title": "Url",
+      "type": "string"
+     },
+     "size": {
+      "description": "bytes uploaded",
+      "title": "Size",
+      "type": "integer"
+     },
+     "local_path": {
+      "description": "the file that was uploaded, on this computer",
+      "title": "Local Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "url",
+     "size",
+     "local_path"
+    ],
+    "title": "UploadResult",
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
     "idempotentHint": false,
     "openWorldHint": false
    }

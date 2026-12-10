@@ -2,4 +2,4 @@
 
 Importing the package is cheap: the server is built by genepattern_mcp.app.create_server(), and the
 command line is genepattern_mcp.cli.main()."""
-__version__ = "2.0.0b1"
+__version__ = "2.0.0b2"

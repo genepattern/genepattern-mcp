@@ -18,6 +18,10 @@ class WhoAmI(BaseModel):
     disk_quota: Optional[str] = Field(None, description="this user's disk quota, if there is one")
     above_quota: Optional[bool] = None
     system_message: Optional[str] = Field(None, description="the server's current notice to users, if any")
+    local_folders: List[str] = Field(default_factory=list,
+                                     description="folders on this computer whose files upload_local_file can send "
+                                                 "to the Files tab; the user adds more with `genepattern-mcp folders "
+                                                 "add FOLDER`")
     notes: List[str] = Field(default_factory=list, description="anything that couldn't be read")
 
 
@@ -25,12 +29,15 @@ def register(registry, gp: GenePatternClient):
 
     async def whoami() -> WhoAmI:
         """Who the GenePattern tools act as (user ID, admin or not), the server and its version, this
-        user's running jobs and job limit, disk use and quota, and the server's current notice to users.
-        Call this first."""
+        user's running jobs and job limit, disk use and quota, the server's current notice to users, and the
+        folders on this computer files can be uploaded from. Call this first."""
         user = await gp.current_user()  # fails with a clear message if not signed in
         admin, version, disk, message = await asyncio.gather(
             gp.is_admin(), gp.version(), gp.disk_info(), gp.system_message(), return_exceptions=True)
         result = WhoAmI(user=user, server=gp.settings.genepattern_url)
+        if not gp.settings.read_only:
+            result.local_folders, folder_notes = gp.settings.upload_folders()
+            result.notes.extend(folder_notes)
         for name, value in (("admin", admin), ("version", version), ("disk", disk), ("system message", message)):
             if isinstance(value, GenePatternError):
                 result.notes.append(f"Couldn't read the {name}: {value}")

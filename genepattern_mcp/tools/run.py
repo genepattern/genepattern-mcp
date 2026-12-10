@@ -115,8 +115,10 @@ async def _file_url(gp: GenePatternClient, p: _Param, value: str, errors: List[s
         url = f"{base}/users/{quote(user, safe='')}/{quote(value.lstrip('/'), safe='/')}"
     if url.startswith(base + "/"):
         if not await gp.file_exists(url):
+            upload = ("upload it in the GenePattern web UI" if gp.settings.read_only
+                      else "upload it with upload_local_file")
             where = ("that job's outputs (get_job lists them)" if "/jobResults/" in url
-                     else "your Files tab (upload it in the GenePattern web UI, or give a URL)")
+                     else f"your Files tab ({upload}, or give a URL)")
             errors.append(f"{p.name}: {value} isn't in {where}.")
     if p.formats:
         name = os.path.basename(urlparse(url).path).lower()
