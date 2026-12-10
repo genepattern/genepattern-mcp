@@ -11,7 +11,8 @@ API. Read this first, then `README.md` (what users see). Planning notes, such as
   `2.0` and open PRs into `2.0`; it's merged into `main` once, at the 2.0 release, so users who
   `git pull` `main` never get half-built 2.0 code.
 - 2.0 (on `2.0`): task-level tools (find, describe, run, check and read the results of a module), a
-  GenePattern skill, and the browser login. The 1.x tool modules are gone from this branch.
+  GenePattern skill, and the browser login. The 1.x tool modules are gone from this branch. Feature-
+  complete for 2.0; in beta as 2.0.0b1 (installed from the `v2.0.0b1` tag), then 2.0.0.
 - Branches `GP-10005` and `memleak_reduction` are old open PRs (#2, #3), unrelated to 2.0.
 
 ## 2.0 code layout (`genepattern_mcp/`)
@@ -54,6 +55,11 @@ API. Read this first, then `README.md` (what users see). Planning notes, such as
   marketplace (`.claude-plugin/marketplace.json`, source `./`); keep their versions equal. Claude Desktop
   users upload a ZIP with the skill folder at its top (`cd skills && zip -r ../genepattern-skill.zip
   genepattern`), attached to each release. `claude plugin validate .` checks the manifests.
+- Versions: `pyproject.toml`, `genepattern_mcp/__init__.py`, `.claude-plugin/plugin.json` and its
+  marketplace entry carry the same version (PEP 440, e.g. `2.0.0b1`); `tests/test_skill.py` checks.
+  Tags are `v<version>`. A release: set the version, merge, tag the merge commit, and publish a GitHub
+  release (marked pre-release for a beta) with `genepattern-skill.zip` attached. Users install with
+  `uv tool install "git+https://github.com/genepattern/genepattern-mcp@v<version>"`.
 - Evals: `evals/` runs cases with and without the skill against mocked tools (`evals/README.md`); they
   cost Claude usage, so they aren't part of the unit tests. Run them after changing the skill.
 
